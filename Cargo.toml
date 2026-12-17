@@ -1,0 +1,14 @@
+[package]
+name = "card-player"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eframe = "0.27"
+rfd = "0.14"
+rodio = { version = "0.20", features = ["symphonia-aac", "symphonia-isomp4"] }
+walkdir = "2"
+chrono = "0.4"
+souvlaki = { version = "0.7", default-features = false, features = ["use_zbus"] }
+image = { version = "0.24", default-features = false, features = ["jpeg", "png"] }
+lofty = "0.21"
