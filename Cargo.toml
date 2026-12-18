@@ -12,3 +12,5 @@ chrono = "0.4"
 souvlaki = { version = "0.7", default-features = false, features = ["use_zbus"] }
 image = { version = "0.24", default-features = false, features = ["jpeg", "png"] }
 lofty = "0.21"
+# reading a Spotify playlist's public page and downloading its cover
+ureq = { version = "2.12", default-features = false, features = ["tls", "gzip"] }

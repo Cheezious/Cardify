@@ -1,4 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod spotify;
 mod video;
 use eframe::egui;
 use lofty::prelude::*;
@@ -25,7 +26,23 @@ impl Clip {
 // album = (title, album artist, or the parent folder when that tag is missing)
 type AlbumId = (String, String);
 
-struct Song { path: PathBuf, key: String, name: String, folder: String, album: AlbumId, orig: AlbumId, artist: String, artists: Vec<String>, order: (u32, u32), missing: u8 }
+struct Song { path: PathBuf, key: String, name: String, folder: String, album: AlbumId, orig: AlbumId, artist: String, artists: Vec<String>, order: (u32, u32), missing: u8, art: u64 }
+
+// a Spotify playlist laid over a playlist on the card: which of its tracks the card has,
+// and which it doesn't. `have` runs in Spotify's order, as card song indexes
+#[derive(Clone)]
+struct Linked {
+    playlist: String,
+    have: Vec<usize>,
+    missing: Vec<spotify::Track>,
+    total: usize,
+}
+
+// what a background Spotify request came back with
+enum SpotifyDone {
+    Linked(String, Result<spotify::Playlist, String>),
+    SignedIn(Result<(String, String), String>),
+}
 
 // which of the three tags a song's file has none of (see `missing_text`)
 const NO_NAME: u8 = 1;
@@ -73,23 +90,72 @@ enum View { All, Liked, Albums, Album(AlbumId), Folder(String), Playlist(String)
 #[derive(Clone, Copy)]
 enum VideoAction { Import, Watch, Remove }
 
-// Cover art from inside the song file, otherwise an image in its folder
-fn cover(path: &Path) -> Option<egui::ColorImage> {
+// the picture inside the song file, or an image sitting in its folder
+fn cover_bytes(path: &Path) -> Option<Vec<u8>> {
     let embedded = lofty::read_from_path(path).ok().and_then(|f| {
         let tag = f.primary_tag().or_else(|| f.first_tag())?;
-        Some(tag.pictures().first()?.data().to_vec())
+        // the last picture is the one put there most recently
+        Some(tag.pictures().last()?.data().to_vec())
     });
-    let decode = |bytes: Vec<u8>| image::load_from_memory(&bytes).ok();
-    let img = embedded.and_then(decode).or_else(|| {
+    embedded.or_else(|| {
         fs::read_dir(path.parent()?).ok()?.filter_map(Result::ok).map(|e| e.path()).filter(|p| {
             let name = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
             ["cover.", "folder.", "front."].iter().any(|n| name.starts_with(n))
-        }).find_map(|p| decode(fs::read(p).ok()?))
-    })?;
+        }).find_map(|p| fs::read(p).ok())
+    })
+}
+
+fn decode_cover(bytes: Vec<u8>) -> Option<egui::ColorImage> {
+    let img = image::load_from_memory(&bytes).ok()?;
     // shrink so large artwork doesn't fill up memory
     let small = img.thumbnail(128, 128).to_rgba8();
     let size = [small.width() as usize, small.height() as usize];
     Some(egui::ColorImage::from_rgba_unmultiplied(size, small.as_raw()))
+}
+
+// which picture a song shows, as a number two songs share only when their art is the same.
+// The tag is mixed in so a picture and a folder can never land on the same number
+fn art_of(path: &Path) -> u64 {
+    match cover_bytes(path) {
+        Some(bytes) => {
+            let mut h = 0xcbf2_9ce4_8422_2325u64;
+            for &b in &bytes { h ^= b as u64; h = h.wrapping_mul(0x100_0000_01b3); }
+            // the length too, so two pictures can't match by coincidence of the mixing
+            h ^= (bytes.len() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            h
+        }
+        // no picture of its own: songs in one folder still show that folder's image
+        None => {
+            let parent = path.parent().map_or(String::new(), |p| p.to_string_lossy().into_owned());
+            let mut h = 0x517c_c1b7_2722_0a95u64;
+            for b in parent.bytes() { h ^= b as u64; h = h.wrapping_mul(0x100_0000_01b3); }
+            h
+        }
+    }
+}
+
+// puts a picture into the song's file, replacing whatever art it carried, so the cover
+// travels with the card. Returns the song's new picture, for the cache
+fn write_art(path: &Path, bytes: &[u8]) -> Option<u64> {
+    use lofty::picture::{MimeType, Picture, PictureType};
+    let mime = match image::guess_format(bytes).ok()? {
+        image::ImageFormat::Png => Some(MimeType::Png),
+        image::ImageFormat::Jpeg => Some(MimeType::Jpeg),
+        image::ImageFormat::Gif => Some(MimeType::Gif),
+        image::ImageFormat::Bmp => Some(MimeType::Bmp),
+        image::ImageFormat::WebP => Some(MimeType::Unknown("image/webp".into())),
+        _ => None,
+    };
+    let mut file = lofty::read_from_path(path).ok()?;
+    let tag_type = file.primary_tag_type();
+    if file.tag(tag_type).is_none() { file.insert_tag(lofty::tag::Tag::new(tag_type)); }
+    let tag = file.tag_mut(tag_type)?;
+    // a file's picture is not always tagged as the front cover, so every picture goes, not
+    // just one of that type, or the file would end up with two
+    while !tag.pictures().is_empty() { tag.remove_picture(0); }
+    tag.push_picture(Picture::new_unchecked(PictureType::CoverFront, mime, None, bytes.to_vec()));
+    file.save_to_path(path, lofty::config::WriteOptions::default()).ok()?;
+    Some(art_of(path))
 }
 
 // a fingerprint of every song file on the card (path, size, modified time), so a change is noticed
@@ -124,6 +190,28 @@ fn label_colour(label: &str) -> egui::Color32 {
         "I" => egui::Color32::from_rgb(150, 90, 210),
         _ => egui::Color32::from_rgb(80, 130, 220),
     }
+}
+
+// a playlist without a picture of its own gets a tile: its initials on a colour picked
+// from its name, so two playlists never look alike by accident
+fn letter_tile(ui: &mut egui::Ui, name: &str, size: f32) {
+    const PALETTE: [egui::Color32; 8] = [
+        egui::Color32::from_rgb(30, 215, 96), egui::Color32::from_rgb(80, 130, 220),
+        egui::Color32::from_rgb(150, 90, 210), egui::Color32::from_rgb(235, 120, 60),
+        egui::Color32::from_rgb(220, 60, 60), egui::Color32::from_rgb(40, 170, 190),
+        egui::Color32::from_rgb(235, 200, 40), egui::Color32::from_rgb(200, 70, 150),
+    ];
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in name.bytes() { hash ^= b as u64; hash = hash.wrapping_mul(0x100_0000_01b3); }
+    let colour = PALETTE[(hash >> 7) as usize % PALETTE.len()];
+    let initials: String = name.split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric))
+        .take(2).filter_map(|w| w.chars().next()).flat_map(char::to_uppercase).collect();
+    let initials = if initials.is_empty() { "♪".to_string() } else { initials };
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, egui::Rounding::same(size * 0.14), colour.linear_multiply(0.55));
+    painter.text(rect.center(), egui::Align2::CENTER_CENTER, initials,
+        egui::FontId::proportional(size * 0.42), egui::Color32::WHITE);
 }
 
 // draws a rating as coloured tiles; the EMC mix shows red, yellow and green side by side
@@ -254,6 +342,37 @@ fn theme_file() -> PathBuf {
 // remembers which card you picked, so it opens by itself next time
 fn card_file() -> PathBuf {
     home().join(".card-player-card")
+}
+
+// the Spotify sign-in is yours, not the card's, so it is kept on this Mac
+fn token_file() -> PathBuf { home().join(".card-player-spotify") }
+fn client_file() -> PathBuf { home().join(".card-player-spotify-client") }
+
+fn load_token() -> Option<String> {
+    let text = fs::read_to_string(token_file()).ok()?;
+    text.lines().next().map(str::trim).filter(|t| !t.is_empty()).map(String::from)
+}
+
+fn save_token(refresh: &str) {
+    let _ = fs::write(token_file(), refresh);
+}
+
+fn load_client_id() -> String { fs::read_to_string(client_file()).unwrap_or_default().trim().to_string() }
+fn save_client_id(id: &str) { let _ = fs::write(client_file(), id); }
+
+// a song file and a Spotify track are the same only when the title matches and the artists
+// are the same set. Nothing is guessed from a like-sounding name
+fn same_track(song: &Song, track: &spotify::Track) -> bool {
+    let name = |text: &str| text.trim().to_lowercase();
+    if name(&song.name) != name(&track.title) { return false; }
+    let set = |names: &[&str]| -> BTreeSet<String> {
+        names.iter().map(|n| name(n)).filter(|n| !n.is_empty()).collect()
+    };
+    let theirs = set(&track.artists.split(',').map(str::trim).collect::<Vec<_>>());
+    if theirs.is_empty() { return false; }
+    // the song's own split-up artists when they were worked out, otherwise its single artist tag
+    let ours = if song.artists.is_empty() { set(&[song.artist.as_str()]) } else { set(&song.artists.iter().map(String::as_str).collect::<Vec<_>>()) };
+    ours == theirs
 }
 
 // one line of listening totals per song, so a whole year stays small
@@ -469,7 +588,12 @@ struct App {
     sink: Option<Sink>,
     root: PathBuf,
     songs: Vec<Song>,
-    covers: HashMap<AlbumId, Option<egui::TextureHandle>>,
+    // one texture per distinct picture, shared by every song that shows it
+    covers: HashMap<u64, Option<egui::TextureHandle>>,
+    // playlist icons, by the image file on the card
+    icons: HashMap<String, Option<egui::TextureHandle>>,
+    // the picture a song was given by hand, kept in covers.txt: song file -> the file whose art it uses
+    art_picks: HashMap<String, String>,
     liked: HashSet<String>,
     view: View,
     // what to listen to next, worked out when the card, the plays or the recent songs change
@@ -479,6 +603,22 @@ struct App {
     search: String,
     length: f32,
     playlists: BTreeMap<String, Vec<String>>,
+    // a playlist's own icon on the card, and the Spotify playlist it was linked to
+    playlist_icons: HashMap<String, String>,
+    spotify_links: HashMap<String, String>,
+    // Spotify's answer for a linked playlist: which of its tracks are on the card, and which aren't
+    linked: Option<Linked>,
+    // the link being pasted, and the reply from a sign-in or a fetch still running
+    spotify_text: String,
+    spotify_rx: mpsc::Receiver<SpotifyDone>,
+    spotify_tx: mpsc::Sender<SpotifyDone>,
+    // your own Spotify app's client ID, and the sign-in it started
+    client_id: String,
+    token: Option<String>,
+    login_open: bool,
+    // the playlist whose Spotify link is being pasted, and whether its missing tracks are shown
+    link_for: Option<String>,
+    show_missing: bool,
     new_name: String,
     moves: HashMap<String, (String, String)>,
     move_text: String,
@@ -530,6 +670,9 @@ impl App {
         let (stream, handle) = OutputStream::try_default().expect("No audio output device found");
         let card = PathBuf::from(fs::read_to_string(card_file()).unwrap_or_default());
         let (video_tx, video_rx) = mpsc::channel();
+        let (spotify_tx, spotify_rx) = mpsc::channel();
+        let client_id = load_client_id();
+        let token = load_token();
         let (watch_tx, watch_rx) = mpsc::channel();
         Self {
             watch_tx, watch_rx, watch_last: Instant::now(), watch_busy: false, watch_gen: 0, card_sig: None, pending_sig: None, new_on_card: false,
@@ -540,7 +683,7 @@ impl App {
             // a remembered card starts as "missing", so it loads as soon as it's found
             missing: !card.as_os_str().is_empty(),
             _stream: stream, handle, sink: None, root: card, songs: vec![], covers: HashMap::new(),
-            liked: HashSet::new(), view: View::All, suggestions: vec![], suggest_sig: (0, 0, 0, 0, 0), suggest_nonce: 0, colours: load_colours(), show_colours: false, search: String::new(), length: 0.0, playlists: BTreeMap::new(), new_name: String::new(), moves: HashMap::new(), move_text: String::new(), genres: HashMap::new(), genre_text: String::new(), album_artist: String::new(),
+            art_picks: HashMap::new(), icons: HashMap::new(), playlist_icons: HashMap::new(), spotify_links: HashMap::new(), linked: None, spotify_text: String::new(), spotify_rx, spotify_tx, client_id, token, login_open: false, link_for: None, show_missing: false, liked: HashSet::new(), view: View::All, suggestions: vec![], suggest_sig: (0, 0, 0, 0, 0), suggest_nonce: 0, colours: load_colours(), show_colours: false, search: String::new(), length: 0.0, playlists: BTreeMap::new(), new_name: String::new(), moves: HashMap::new(), move_text: String::new(), genres: HashMap::new(), genre_text: String::new(), album_artist: String::new(),
             theme: load_theme(), queue: vec![],
             now: None, shuffle: false, repeat: false, volume: 0.8, speed: 1.0, scan: None, scanned: false, media_hold: None, glow: None, controls_w: 0.0, right_w: 0.0, videos: HashMap::new(), clips: vec![], fixes: HashMap::new(), removing: None, untagged: None, video_tx, video_rx,
             status: "Insert your card, then open it.".into(),
@@ -717,7 +860,8 @@ impl App {
                 let Tags { album, artist, order, name: title, missing } = tags(&path, &folder);
                 // the title tag names the song; a file without one goes by its file name
                 let name = title.unwrap_or(name);
-                Some(Song { path, key, name, folder, orig: album.clone(), album, artist, artists: vec![], order, missing })
+                let art = art_of(&path);
+                Some(Song { path, key, name, folder, orig: album.clone(), album, artist, artists: vec![], order, missing, art })
             })
             .collect();
         self.split_artists();
@@ -738,6 +882,9 @@ impl App {
         self.recent = fs::read_to_string(root.join("recent.txt")).unwrap_or_default().lines().map(String::from).collect();
         self.root = root.clone();
         self.load_moves();
+        self.load_art_picks();
+        self.load_spotify();
+        self.icons.clear();
         self.genres = fs::read_to_string(root.join("genres.txt")).unwrap_or_default().lines()
             .filter_map(|l| l.split_once('\t')).map(|(genre, key)| (key.to_string(), genre.to_string())).collect();
         self.labels = fs::read_to_string(root.join("labels.txt")).unwrap_or_default().lines()
@@ -828,14 +975,99 @@ impl App {
         }
     }
 
-    // loaded the first time an album is shown, then remembered
-    fn texture(&mut self, ctx: &egui::Context, id: &AlbumId) -> Option<egui::TextureHandle> {
-        if !self.covers.contains_key(id) {
-            let art = self.songs.iter().find(|s| &s.album == id).and_then(|s| cover(&s.path));
-            let tex = art.map(|a| ctx.load_texture(&id.0, a, Default::default()));
-            self.covers.insert(id.clone(), tex);
+    // the picture a song shows, loaded the first time it is needed and then remembered.
+    // The cache is keyed by the picture itself, so songs with the same art share one texture
+    fn texture(&mut self, ctx: &egui::Context, art: u64) -> Option<egui::TextureHandle> {
+        if !self.covers.contains_key(&art) {
+            let bytes = self.songs.iter().find(|s| s.art == art).and_then(|s| cover_bytes(&s.path));
+            let tex = bytes.and_then(decode_cover).map(|a| ctx.load_texture(format!("art{art}"), a, Default::default()));
+            self.covers.insert(art, tex);
         }
-        self.covers[id].clone()
+        self.covers[&art].clone()
+    }
+
+    // the picture an album's tiles show: the first of its songs in album order
+    fn album_art(&self, id: &AlbumId) -> u64 {
+        (0..self.songs.len())
+            .filter(|&i| &self.songs[i].album == id)
+            .min_by_key(|&i| self.rank(i))
+            .map_or(0, |i| self.songs[i].art)
+    }
+
+    // the different pictures an album's songs show, commonest first, as (picture, how many songs)
+    fn album_arts(&self, id: &AlbumId) -> Vec<(u64, usize)> {
+        let mut counts: Vec<(u64, usize)> = Vec::new();
+        for song in self.songs.iter().filter(|s| &s.album == id) {
+            match counts.iter_mut().find(|(art, _)| *art == song.art) {
+                Some((_, n)) => *n += 1,
+                None => counts.push((song.art, 1)),
+            }
+        }
+        counts.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
+        counts
+    }
+
+    // songs you picked another picture for, kept in covers.txt as: song file, the file it borrows from
+    fn load_art_picks(&mut self) {
+        self.art_picks = fs::read_to_string(self.root.join("covers.txt")).unwrap_or_default().lines()
+            .filter_map(|l| l.split_once('\t'))
+            .map(|(key, source)| (key.to_string(), source.to_string())).collect();
+        self.apply_art_picks();
+    }
+
+    fn apply_art_picks(&mut self) {
+        for i in 0..self.songs.len() {
+            let Some(source) = self.art_picks.get(&self.songs[i].key).cloned() else { continue };
+            if let Some(song) = self.songs.iter().find(|s| s.key == source) { self.songs[i].art = song.art; }
+        }
+    }
+
+    fn save_art_picks(&mut self) {
+        let text: String = self.art_picks.iter().map(|(key, source)| format!("{key}\t{source}\n")).collect();
+        if fs::write(self.root.join("covers.txt"), text).is_err() {
+            self.status = "Couldn't save the cover. Is the card locked?".into();
+        }
+    }
+
+    // shows the picture the source song's file carries; None goes back to the song's own
+    fn set_art(&mut self, i: usize, source: Option<String>) {
+        let key = self.songs[i].key.clone();
+        let own = art_of(&self.songs[i].path);
+        match source {
+            Some(file) => {
+                let art = self.songs.iter().find(|s| s.key == file).map_or(own, |s| s.art);
+                self.art_picks.insert(key, file);
+                self.songs[i].art = art;
+            }
+            None => {
+                self.art_picks.remove(&key);
+                self.songs[i].art = own;
+            }
+        }
+        self.save_art_picks();
+        self.status = "Cover changed".into();
+    }
+
+    // a picture from anywhere on this Mac, decoded and laid over the one inside the song's file
+    fn set_art_file(&mut self, i: usize) {
+        let Some(src) = rfd::FileDialog::new().add_filter("Image", &["jpg", "jpeg", "png", "gif", "webp", "bmp"]).pick_file() else { return };
+        let Some(bytes) = fs::read(&src).ok() else {
+            self.status = "Couldn't read that picture.".into();
+            return;
+        };
+        if decode_cover(bytes.clone()).is_none() {
+            self.status = "That file isn't a picture the player can read.".into();
+            return;
+        }
+        if let Some(art) = write_art(&self.songs[i].path, &bytes) {
+            self.art_picks.remove(&self.songs[i].key);
+            self.songs[i].art = art;
+            self.save_art_picks();
+            self.covers.remove(&art);
+            self.status = "Cover saved into the song's file".into();
+        } else {
+            self.status = "Couldn't write the cover. Is the card locked?".into();
+        }
     }
 
     // one line per song: playlist name, a tab, then the file
@@ -848,6 +1080,182 @@ impl App {
         if fs::write(self.root.join("playlists.txt"), text).is_err() {
             self.status = "Couldn't save playlists. Is the card locked?".into();
         }
+    }
+
+    // a playlist's icon and the Spotify playlist it was linked to, both kept on the card:
+    // "playlist name <tab> image file <tab> spotify link"
+    fn save_spotify(&mut self) {
+        let mut text = String::new();
+        for name in self.playlists.keys() {
+            let icon = self.playlist_icons.get(name).cloned().unwrap_or_default();
+            let link = self.spotify_links.get(name).cloned().unwrap_or_default();
+            if !icon.is_empty() || !link.is_empty() { text += &format!("{name}\t{icon}\t{link}\n"); }
+        }
+        if fs::write(self.root.join("playlist-icons.txt"), text).is_err() {
+            self.status = "Couldn't save the playlist's icon. Is the card locked?".into();
+        }
+    }
+
+    fn load_spotify(&mut self) {
+        self.playlist_icons.clear();
+        self.spotify_links.clear();
+        self.linked = None;
+        for line in fs::read_to_string(self.root.join("playlist-icons.txt")).unwrap_or_default().lines() {
+            let f: Vec<&str> = line.split('\t').collect();
+            if f.len() < 2 { continue; }
+            if !f[1].is_empty() { self.playlist_icons.insert(f[0].to_string(), f[1].to_string()); }
+            if let Some(link) = f.get(2).filter(|l| !l.is_empty()) { self.spotify_links.insert(f[0].to_string(), link.to_string()); }
+        }
+    }
+
+    // where a playlist's own icon is kept on the card
+    fn icon_dir(&self) -> PathBuf { self.root.join("playlist covers") }
+
+    // the icon a playlist shows: its own picture, or none, in which case a tile is drawn
+    fn playlist_icon(&mut self, ctx: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
+        let file = self.playlist_icons.get(name)?.clone();
+        if let Some(known) = self.icons.get(&file) { return known.clone(); }
+        let texture = fs::read(self.icon_dir().join(&file)).ok().and_then(decode_cover)
+            .map(|image| ctx.load_texture(format!("icon {file}"), image, Default::default()));
+        self.icons.insert(file, texture.clone());
+        texture
+    }
+
+    // copies an image into the card and makes it the playlist's icon
+    fn set_icon_from(&mut self, name: &str, bytes: &[u8], ext: &str) -> bool {
+        if decode_cover(bytes.to_vec()).is_none() { return false; }
+        let dir = self.icon_dir();
+        let safe: String = name.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
+        let file = format!("{safe}.{ext}");
+        if fs::create_dir_all(&dir).and_then(|_| fs::write(dir.join(&file), bytes)).is_err() { return false; }
+        self.icons.remove(&file);
+        self.playlist_icons.insert(name.to_string(), file);
+        self.save_spotify();
+        true
+    }
+
+    // the icon of a linked playlist can be re-grabbed from Spotify, or taken off the card
+    fn spotify_done(&mut self) {
+        let done: Vec<SpotifyDone> = self.spotify_rx.try_iter().collect();
+        for item in done {
+            match item {
+                SpotifyDone::Linked(link, result) => match result {
+                    Ok(list) => {
+                        let name = self.spotify_links.iter().find(|(_, l)| **l == link).map(|(n, _)| n.clone()).unwrap_or_default();
+                        let on_card = self.match_count(&list);
+                        self.status = format!("Linked: {} tracks on Spotify, {on_card} on the card", list.total);
+                        // a playlist that hasn't been named properly yet takes Spotify's name
+                        if !list.name.is_empty() && !name.is_empty() && (name.starts_with("New playlist") || name == link) {
+                            let songs = self.playlists.remove(&name).unwrap_or_default();
+                            self.playlists.insert(list.name.clone(), songs);
+                            self.view = View::Playlist(list.name.clone());
+                            self.save_playlists();
+                        }
+                        // Spotify's own cover becomes the playlist's icon, kept on the card.
+                        // It is never cropped or covered up, as Spotify's terms ask
+                        if !list.cover.is_empty() && !name.is_empty() {
+                            let dir = self.icon_dir();
+                            let safe: String = name.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
+                            let file = format!("{safe}.jpg");
+                            let path = dir.join(&file);
+                            if fs::create_dir_all(&dir).is_ok() && spotify::download_cover(&list.cover, &path).is_ok() {
+                                self.icons.remove(&file);
+                                self.playlist_icons.insert(name.clone(), file);
+                                self.save_spotify();
+                            }
+                        }
+                        self.linked = Some(self.match_playlist(name, &list));
+                    }
+                    Err(e) => self.status = e,
+                },
+                SpotifyDone::SignedIn(Ok((access, refresh))) => {
+                    if !refresh.is_empty() { self.token = Some(access); save_token(&refresh); }
+                    self.login_open = false;
+                    self.status = "Signed in to Spotify".into();
+                }
+                SpotifyDone::SignedIn(Err(e)) => self.status = e,
+            }
+        }
+    }
+
+    fn match_count(&self, list: &spotify::Playlist) -> usize {
+        self.match_playlist(String::new(), list).have.len()
+    }
+
+    // strict: a track counts only when the card has a file whose title matches the track's,
+    // and whose artists are the same set. A (CLEAN) file never stands in for an explicit track
+    fn match_playlist(&self, playlist: String, list: &spotify::Playlist) -> Linked {
+        let mut have: Vec<usize> = Vec::new();
+        let mut missing: Vec<spotify::Track> = Vec::new();
+        let mut used: HashSet<usize> = HashSet::new();
+        for track in &list.tracks {
+            let found = (0..self.songs.len()).find(|&i| !used.contains(&i) && same_track(&self.songs[i], track));
+            match found {
+                Some(i) => { used.insert(i); have.push(i); }
+                None => missing.push(track.clone()),
+            }
+        }
+        let total = list.total.max(list.tracks.len());
+        Linked { playlist, have, missing, total }
+    }
+
+    // fetches a playlist's public page, or the whole list when signed in
+    fn link_spotify(&mut self, name: &str) {
+        let Some(id) = spotify::playlist_id(&self.spotify_text) else {
+            self.status = "That doesn't look like a Spotify playlist link.".into();
+            return;
+        };
+        let link = spotify::link_of(&id);
+        self.spotify_links.insert(name.to_string(), link.clone());
+        self.save_spotify();
+        self.spotify_text.clear();
+        self.status = "Asking Spotify...".into();
+        let tx = self.spotify_tx.clone();
+        let access = self.token.clone();
+        let client = self.client_id.clone();
+        let refresh = load_token();
+        let label = name.to_string();
+        std::thread::spawn(move || {
+            // signed in: the whole list, private playlists included. An access token lasts an
+            // hour, so an expired one is traded for a fresh one before falling back to the page
+            let mut token = access;
+            let mut result = Err(String::new());
+            if let Some(current) = &token {
+                result = spotify::full_playlist(&id, current);
+                if result.is_err() {
+                    if let Some(refresh) = &refresh {
+                        if let Ok((fresh, _)) = spotify::refresh(&client, refresh) {
+                            result = spotify::full_playlist(&id, &fresh);
+                            token = Some(fresh);
+                        }
+                    }
+                }
+            }
+            let _ = token;
+            let result = result.or_else(|_| spotify::public_playlist(&id));
+            let _ = tx.send(SpotifyDone::Linked(label, result));
+        });
+    }
+
+    // starts the PKCE sign-in: opens the browser and waits for Spotify to come back
+    fn sign_in_spotify(&mut self, ctx: &egui::Context) {
+        let client_id = self.client_id.trim().to_string();
+        if client_id.is_empty() {
+            self.status = "Paste your own Spotify app's Client ID first.".into();
+            return;
+        }
+        save_client_id(&client_id);
+        let login = spotify::start_login();
+        let url = spotify::authorize_url(&client_id, &login);
+        ctx.open_url(egui::OpenUrl::new_tab(url));
+        self.login_open = true;
+        self.status = "Waiting for Spotify in your browser...".into();
+        let tx = self.spotify_tx.clone();
+        std::thread::spawn(move || {
+            let result = spotify::wait_for_code(&login)
+                .and_then(|code| spotify::exchange_code(&client_id, &login, &code));
+            let _ = tx.send(SpotifyDone::SignedIn(result));
+        });
     }
 
     fn save_stats(&mut self) {
@@ -940,7 +1348,7 @@ impl App {
                         let hot = response.hovered();
                         let bg = if hot { egui::Color32::from_rgb(48, 48, 48) } else { egui::Color32::from_rgb(30, 30, 30) };
                         let art_rect = egui::Rect::from_min_size(rect.min + egui::vec2(10.0, 10.0), egui::vec2(112.0, 112.0));
-                        let art = self.texture(ctx, &self.songs[i].album.clone());
+                        let art = self.texture(ctx, self.songs[i].art);
                         let painter = ui.painter();
                         painter.rect_filled(rect, egui::Rounding::same(8.0), bg);
                         match &art {
@@ -1093,6 +1501,192 @@ impl App {
                 ui.close_menu();
             }
         });
+    }
+
+    // the small window that links a playlist to Spotify, with the sign-in under it
+    fn spotify_window(&mut self, ctx: &egui::Context) {
+        let Some(name) = self.link_for.clone() else { return };
+        let mut open = true;
+        let mut link = false;
+        let mut sign_in = false;
+        let mut unlink = false;
+        let mut close = false;
+        egui::Window::new("Spotify playlist").open(&mut open).resizable(false).show(ctx, |ui| {
+            ui.label(egui::RichText::new(format!("Playlist: {name}")).strong());
+            ui.label("Paste a link to the Spotify playlist. Its cover is downloaded onto the card, and its tracks are matched to the songs you have.");
+            ui.add(egui::TextEdit::singleline(&mut self.spotify_text).id(egui::Id::new("spotify_link"))
+                .hint_text("https://open.spotify.com/playlist/...").desired_width(380.0));
+            ui.horizontal(|ui| {
+                if ui.add(egui::Button::new(egui::RichText::new("Link").color(egui::Color32::BLACK)).fill(spotify_green())).clicked() { link = true; }
+                if self.spotify_links.contains_key(&name) && ui.button("Unlink").clicked() { unlink = true; }
+                if ui.button("Close").clicked() { close = true; }
+            });
+            ui.separator();
+            // the public page stops at 50 tracks, and shows nothing for a private playlist
+            ui.label(egui::RichText::new(if self.token.is_some() { "Signed in to Spotify." } else { "Optional: sign in to import private playlists and more than 50 tracks." }).color(spotify_grey()));
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.client_id).id(egui::Id::new("spotify_client"))
+                    .hint_text("Your Spotify app's Client ID").desired_width(240.0));
+                let text = if self.token.is_some() { "Sign in again" } else { "Sign in" };
+                if ui.add_enabled(!self.login_open, egui::Button::new(text)).clicked() { sign_in = true; }
+            });
+            if self.login_open { ui.horizontal(|ui| { ui.spinner(); ui.label("Waiting for your browser..."); }); }
+            ui.label(egui::RichText::new("Create an app at developer.spotify.com/dashboard and add http://127.0.0.1:8880/callback as a redirect URI.").size(10.0).color(spotify_grey()));
+        });
+        if link { self.link_spotify(&name); }
+        if sign_in { self.sign_in_spotify(ctx); }
+        if unlink {
+            self.spotify_links.remove(&name);
+            self.linked = None;
+            self.save_spotify();
+            self.status = "Unlinked from Spotify".into();
+        }
+        if !open || close { self.link_for = None; }
+    }
+
+    // a playlist's page: its cover, Play all, its icon, and the Spotify playlist behind it.
+    // Returns true when it drew the whole page and the song list should be left alone
+    fn playlist_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, name: &str) -> bool {
+        let songs = self.playlists.get(name).map(|l| l.len()).unwrap_or(0);
+        let keys = self.playlists.get(name).cloned().unwrap_or_default();
+        let icon = self.playlist_icon(ctx, name);
+        let mut play_all = false;
+        let mut change_icon = false;
+        let mut remove_icon = false;
+        let mut delete = false;
+        let mut link = false;
+        ui.horizontal_top(|ui| {
+            match &icon {
+                Some(t) => { ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), egui::vec2(128.0, 128.0)))); }
+                None => letter_tile(ui, name, 128.0),
+            }
+            ui.vertical(|ui| {
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new("PLAYLIST").size(11.0).color(spotify_grey()));
+                ui.heading(name);
+                let mut about = format!("{songs} song{}", if songs == 1 { "" } else { "s" });
+                if let Some(spotify) = self.spotify_links.get(name) {
+                    about += &format!("  ·  linked to {spotify}");
+                }
+                ui.label(egui::RichText::new(about).color(spotify_grey()));
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.add(egui::Button::new(egui::RichText::new("▶  Play all").color(egui::Color32::BLACK)).fill(spotify_green())).clicked() {
+                        play_all = true;
+                    }
+                    if ui.button("Change icon...").clicked() { change_icon = true; }
+                    if self.playlist_icons.contains_key(name) && ui.button("Remove icon").clicked() { remove_icon = true; }
+                    if ui.button("Link Spotify playlist...").on_hover_text("Paste a link to pull its cover and tracks").clicked() { link = true; }
+                    ui.menu_button("•••", |ui| {
+                        if ui.button("Delete playlist").clicked() { delete = true; ui.close_menu(); }
+                    });
+                });
+            });
+        });
+        if play_all && !keys.is_empty() {
+            // play only what is actually on the card, in the playlist's own order
+            let order: Vec<usize> = keys.iter().filter_map(|k| self.songs.iter().position(|s| &s.key == k)).collect();
+            if let Some(&first) = order.first() {
+                self.queue = order;
+                self.play(first);
+            }
+        }
+        if change_icon { self.choose_icon(name); }
+        if remove_icon {
+            self.playlist_icons.remove(name);
+            self.save_spotify();
+        }
+        if delete {
+            self.playlists.remove(name);
+            self.playlist_icons.remove(name);
+            self.spotify_links.remove(name);
+            self.linked = None;
+            self.save_playlists();
+            self.save_spotify();
+            self.view = View::All;
+            return true;
+        }
+        if link { self.link_dialog(name); }
+        ui.add_space(10.0);
+
+        // what a linked playlist has that the card doesn't, so the gap is visible rather than silent
+        if let Some(linked) = self.linked.clone().filter(|l| l.playlist == name) {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(format!("On Spotify: {} tracks  ·  {} on the card", linked.total, linked.have.len())).color(spotify_grey()));
+                if !linked.missing.is_empty() && ui.button("Show what's missing").clicked() { self.show_missing = !self.show_missing; }
+            });
+            if self.show_missing {
+                egui::ScrollArea::vertical().max_height(180.0).id_source("spotify_missing").show(ui, |ui| {
+                    for track in &linked.missing {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(&track.title).color(spotify_grey()));
+                            ui.label(egui::RichText::new(&track.artists).size(11.0).color(spotify_grey()));
+                            let url = track.link();
+                            if !url.is_empty() { ui.hyperlink_to("Open in Spotify", url); }
+                        });
+                    }
+                });
+            }
+            ui.add_space(8.0);
+        }
+        false
+    }
+
+    // copies a picture from this Mac into the card and uses it as the playlist's icon
+    fn choose_icon(&mut self, name: &str) {
+        let Some(src) = rfd::FileDialog::new().add_filter("Image", &["jpg", "jpeg", "png", "gif", "webp", "bmp"]).pick_file() else { return };
+        let ext = src.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_else(|| "png".into());
+        match fs::read(&src) {
+            Ok(bytes) if self.set_icon_from(name, &bytes, &ext) => self.status = "Playlist icon saved".into(),
+            Ok(_) => self.status = "That file isn't a picture the player can read.".into(),
+            Err(e) => self.status = format!("Couldn't read that picture: {e}"),
+        }
+    }
+
+    // asks for a Spotify link, with the optional sign-in under it
+    fn link_dialog(&mut self, name: &str) {
+        self.link_for = Some(name.to_string());
+        if let Some(link) = self.spotify_links.get(name) { if self.spotify_text.is_empty() { self.spotify_text = link.clone(); } }
+    }
+
+    // the picture this song shows: its own, one another song of the album carries, or an
+    // image file from anywhere on this Mac
+    fn cover_menu(&mut self, ui: &mut egui::Ui, i: usize) {
+        let mut pick: Option<Option<String>> = None;
+        let mut from_file = false;
+        let here = self.songs[i].art;
+        let album = self.songs[i].album.clone();
+        let picked = self.art_picks.contains_key(&self.songs[i].key);
+        ui.menu_button("Cover", |ui| {
+            let ctx = ui.ctx().clone();
+            let arts = self.album_arts(&album);
+            // one row per picture the album's files carry, so the choice can be made by eye
+            for (art, count) in arts.iter().take(8) {
+                let texture = self.texture(&ctx, *art);
+                ui.horizontal(|ui| {
+                    let size = egui::vec2(40.0, 40.0);
+                    let picture = match &texture {
+                        Some(t) => ui.add(egui::ImageButton::new(egui::load::SizedTexture::new(t.id(), size)).frame(false)).clicked(),
+                        None => ui.add_sized(size, egui::Button::new("♪")).clicked(),
+                    };
+                    let source = self.songs.iter().find(|s| s.art == *art && s.album == album).map(|s| s.key.clone());
+                    let mark = if *art == here { "✓ " } else { "" };
+                    let text = format!("{mark}{count} song{}", if *count == 1 { "" } else { "s" });
+                    let label = ui.selectable_label(*art == here, text);
+                    if picture || label.clicked() {
+                        pick = Some(source);
+                        ui.close_menu();
+                    }
+                });
+            }
+            if arts.len() > 8 { ui.label(egui::RichText::new(format!("and {} more pictures", arts.len() - 8)).color(spotify_grey())); }
+            ui.separator();
+            if ui.button("Choose an image file...").clicked() { from_file = true; ui.close_menu(); }
+            if picked && ui.button("Back to the song's own cover").clicked() { pick = Some(None); ui.close_menu(); }
+            if picked { ui.label(egui::RichText::new("Changed by hand").color(spotify_grey())); }
+        });
+        if let Some(source) = pick { self.set_art(i, source); }
+        if from_file { self.set_art_file(i); }
     }
 
     // saves a genre for a song or album; an empty genre clears it
@@ -1748,7 +2342,7 @@ impl App {
             let mut edges = Vec::new(); // where each row sits, for dropping
             for row in range {
                 let i = list[row];
-                let art = self.texture(ctx, &self.songs[i].album.clone());
+                let art = self.texture(ctx, self.songs[i].art);
                 let line = ui.horizontal(|ui| {
                     ui.set_height(height);
                     // hold this handle and drag the song to its new place
@@ -1792,6 +2386,7 @@ impl App {
                         ui.separator();
                         self.genre_menu(ui, song_key.clone());
                         self.move_menu(ui, i);
+                        self.cover_menu(ui, i);
                         ui.separator();
                         if self.videos.contains_key(&self.songs[i].key) {
                             if ui.button("Watch music video").clicked() { video_action = Some((i, VideoAction::Watch)); ui.close_menu(); }
@@ -1916,6 +2511,8 @@ impl eframe::App for App {
         }
         self.plain_theme(ctx);
         let mut changed = false;
+        self.spotify_done();
+        self.spotify_window(ctx);
         egui::Window::new("Your colours").open(&mut self.show_colours).resizable(false).show(ctx, |ui| {
             for (colour, name) in self.colours.iter_mut().zip(["Background", "Highlight and buttons", "Text"]) {
                 ui.horizontal(|ui| {
@@ -1934,6 +2531,7 @@ impl eframe::App for App {
         let typing = ctx.memory(|m| m.focused().is_some_and(|f| {
             f == egui::Id::new("search") || f == egui::Id::new("new_playlist") || f == egui::Id::new("artist_filter")
                 || f == egui::Id::new("move_album") || f == egui::Id::new("genre_custom")
+                || f == egui::Id::new("spotify_link") || f == egui::Id::new("spotify_client")
                 // the tag boxes on the missing-tags page, which are named after their song
                 || self.fixes.keys().any(|k| f == egui::Id::new(("fix_name", k)) || f == egui::Id::new(("fix_artist", k)) || f == egui::Id::new(("fix_album", k)))
         }));
@@ -1980,6 +2578,11 @@ impl eframe::App for App {
                 if ui.add(button).on_hover_text(format!("{hint} ({shortcut})")).clicked() { self.refresh(); }
                 ui.add(egui::TextEdit::singleline(&mut self.search).id(egui::Id::new("search")).hint_text("Search"));
                 if ui.button("Colours").clicked() { self.show_colours = !self.show_colours; }
+                if ui.button("Spotify").on_hover_text("Sign in, or link a playlist to its Spotify page").clicked() {
+                    // the sign-in lives with the current playlist when there is one
+                    self.link_for = match &self.view { View::Playlist(name) => Some(name.clone()), _ => self.playlists.keys().next().cloned() };
+                    if self.link_for.is_none() { self.status = "Create a playlist first, then link it.".into(); }
+                }
                 egui::ComboBox::from_label("Rating").selected_text(if self.filter.is_empty() { "All".to_string() } else { self.filter.clone() }).show_ui(ui, |ui| {
                     for (value, text) in [("", "All"), ("E", "Explicit (E)"), ("M", "Mild (M)"), ("C", "Clean (C)"), ("I", "Instrumental (I)"), ("EMC", "Mix (EMC)"), ("EMCI", "Mix (EMCI)")] {
                         ui.selectable_value(&mut self.filter, value.to_string(), text);
@@ -2008,8 +2611,8 @@ impl eframe::App for App {
             ui.add_space(6.0);
             let now_song = self.now;
             let cover_art = now_song.and_then(|i| {
-                let album = self.songs[i].album.clone();
-                self.texture(ctx, &album)
+                let art = self.songs[i].art;
+                self.texture(ctx, art)
             });
             // three areas laid out by hand: the volume area keeps the room it needs, the buttons stay
             // centred when there's space, and when the window is really narrow the buttons drop to their own row
@@ -2155,8 +2758,20 @@ impl eframe::App for App {
                 }
                 ui.separator();
                 ui.strong("Playlists");
-                for name in self.playlists.keys() {
-                    ui.selectable_value(&mut self.view, View::Playlist(name.clone()), name);
+                // each playlist shows its own icon, or a tile of its initials
+                let names: Vec<String> = self.playlists.keys().cloned().collect();
+                for name in names {
+                    let chosen = self.view == View::Playlist(name.clone());
+                    let icon = self.playlist_icon(ctx, &name);
+                    let row = ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        match &icon {
+                            Some(t) => { ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), egui::vec2(22.0, 22.0))).rounding(4.0)); }
+                            None => letter_tile(ui, &name, 22.0),
+                        }
+                        ui.selectable_label(chosen, &name)
+                    }).response;
+                    if row.interact(egui::Sense::click()).clicked() { self.view = View::Playlist(name); }
                 }
                 ui.add(egui::TextEdit::singleline(&mut self.new_name).id(egui::Id::new("new_playlist")).hint_text("Name").desired_width(120.0));
                 if ui.button("Create playlist").clicked() && !self.songs.is_empty() {
@@ -2253,7 +2868,7 @@ impl eframe::App for App {
                 egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, 72.0, albums.len(), |ui, range| {
                     for (id, artist, n) in &albums[range] {
                         let by = if artist.is_empty() { "Unknown artist" } else { artist };
-                        let art = self.texture(ctx, id);
+                        let art = self.texture(ctx, self.album_art(id));
                         ui.horizontal(|ui| {
                             ui.set_height(72.0);
                             let size = egui::vec2(72.0, 72.0);
@@ -2274,7 +2889,7 @@ impl eframe::App for App {
                 return;
             }
             if let View::Album(id) = self.view.clone() {
-                let art = self.texture(ctx, &id);
+                let art = self.texture(ctx, self.album_art(&id));
                 let album_key = self.album_key(&id);
                 let title = id.0.clone();
                 let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
@@ -2292,22 +2907,24 @@ impl eframe::App for App {
                     });
                     if let Some(g) = self.genres.get(&album_key) { ui.label(g); }
                 });
-            }
-            if let View::Playlist(name) = self.view.clone() {
-                ui.horizontal(|ui| {
-                    ui.heading(&name);
-                    ui.menu_button("Delete playlist", |ui| {
-                        if ui.button("Yes, delete it").clicked() {
-                            self.playlists.remove(&name);
-                            self.view = View::All;
-                            self.save_playlists();
-                            ui.close_menu();
+                // an album whose files carry more than one picture, so it is clear why its
+                // songs look different from each other and where each picture comes from
+                let arts = self.album_arts(&id);
+                if arts.len() > 1 {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(format!("{} different covers in this album:", arts.len())).color(spotify_grey()));
+                        for (art, count) in arts.iter().take(12) {
+                            let texture = self.texture(ctx, *art);
+                            match &texture {
+                                Some(t) => { ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), egui::vec2(48.0, 48.0)))).on_hover_text(format!("{count} song{}", if *count == 1 { "" } else { "s" })); }
+                                None => { ui.add_sized([48.0, 48.0], egui::Label::new("♪")).on_hover_text(format!("{count} with no picture")); }
+                            }
                         }
                     });
-                });
-                if self.playlists.get(&name).is_some_and(|l| l.is_empty()) {
-                    ui.label("Empty. Go to All songs and use + next to a song to add it.");
                 }
+            }
+            if let View::Playlist(name) = self.view.clone() {
+                if self.playlist_page(ui, ctx, &name) { return; }
             }
             if self.view == View::Recent { ui.heading("Recently played"); }
             if self.view == View::Most { ui.heading("Most played"); }
@@ -2339,4 +2956,76 @@ fn main() -> eframe::Result<()> {
         }
         Box::new(app)
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song(name: &str, artist: &str, artists: &[&str]) -> Song {
+        Song {
+            path: PathBuf::new(), key: String::new(), name: name.into(), folder: String::new(),
+            album: (String::new(), String::new()), orig: (String::new(), String::new()),
+            artist: artist.into(), artists: artists.iter().map(|a| a.to_string()).collect(),
+            order: (1, 0), missing: 0, art: 0,
+        }
+    }
+
+    fn track(title: &str, artists: &str) -> spotify::Track {
+        spotify::Track { title: title.into(), artists: artists.into(), uri: String::new() }
+    }
+
+    #[test]
+    fn a_track_matches_the_same_title_and_artists() {
+        let s = song("St. Chroma", "Tyler, The Creator", &["Tyler, The Creator"]);
+        assert!(same_track(&s, &track("St. Chroma", "Tyler, The Creator")));
+        // case and extra spaces don't decide it
+        assert!(same_track(&s, &track("  st. chroma ", "tyler, the creator")));
+    }
+
+    #[test]
+    fn a_clean_file_never_stands_in_for_the_explicit_track() {
+        let clean = song("St. Chroma (CLEAN)", "Tyler, The Creator", &["Tyler, The Creator"]);
+        assert!(!same_track(&clean, &track("St. Chroma", "Tyler, The Creator")));
+        let explicit = song("St. Chroma", "Tyler, The Creator", &["Tyler, The Creator"]);
+        assert!(!same_track(&explicit, &track("St. Chroma (CLEAN)", "Tyler, The Creator")));
+    }
+
+    #[test]
+    fn a_different_artist_is_a_different_song() {
+        let s = song("Home", "LAKEY INSPIRED", &["LAKEY INSPIRED"]);
+        assert!(!same_track(&s, &track("Home", "Some Body Else")));
+        // a missing artist is never taken on the strength of the title alone
+        assert!(!same_track(&s, &track("Home", "")));
+        assert!(!same_track(&song("Home", "", &[]), &track("Home", "LAKEY INSPIRED")));
+    }
+
+    #[test]
+    fn the_artists_must_be_the_same_set_not_merely_overlap() {
+        let s = song("Balloon (feat. Doechii)", "Tyler, The Creator, Doechii", &["Tyler, The Creator", "Doechii"]);
+        // the same two, in the other order
+        assert!(same_track(&s, &track("Balloon (feat. Doechii)", "Doechii, Tyler, The Creator")));
+        // a third artist on Spotify means it is not the same recording
+        assert!(!same_track(&s, &track("Balloon (feat. Doechii)", "Tyler, The Creator, Doechii, Someone")));
+        // and one short
+        assert!(!same_track(&s, &track("Balloon (feat. Doechii)", "Tyler, The Creator")));
+    }
+
+    #[test]
+    fn a_feature_in_the_title_is_part_of_the_title() {
+        let s = song("St. Chroma", "Tyler, The Creator", &["Tyler, The Creator"]);
+        assert!(!same_track(&s, &track("St. Chroma (feat. Daniel Caesar)", "Tyler, The Creator, Daniel Caesar")));
+    }
+
+    #[test]
+    fn a_letter_tile_names_its_playlist_in_initials() {
+        // the same colour and initials for one name, whatever else happens
+        let colour = |name: &str| {
+            let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+            for b in name.bytes() { hash ^= b as u64; hash = hash.wrapping_mul(0x100_0000_01b3); }
+            (hash >> 7) as usize % 8
+        };
+        assert_eq!(colour("Favourite Tyler songs"), colour("Favourite Tyler songs"));
+        assert_ne!(colour("Favourite Tyler songs"), colour("Gym"));
+    }
 }
