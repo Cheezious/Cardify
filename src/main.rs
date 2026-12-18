@@ -38,9 +38,10 @@ struct Linked {
     total: usize,
 }
 
-// what a background Spotify request came back with
+// what a background Spotify request came back with. The token is handed back when a
+// refresh token had to be traded for a fresh one, so the app can keep using it
 enum SpotifyDone {
-    Linked(String, Result<spotify::Playlist, String>),
+    Linked(String, Result<spotify::Playlist, String>, Option<String>),
     SignedIn(Result<(String, String), String>),
 }
 
@@ -360,18 +361,40 @@ fn save_token(refresh: &str) {
 fn load_client_id() -> String { fs::read_to_string(client_file()).unwrap_or_default().trim().to_string() }
 fn save_client_id(id: &str) { let _ = fs::write(client_file(), id); }
 
+// "Tyler, The Creator, Daniel Caesar" is two artists, but "Tyler, The Creator" is one:
+// a whole name the card already knows stays together, and the rest splits on commas
+fn artists_of(text: &str, known: &HashSet<String>) -> Vec<String> {
+    let text = text.replace(';', ",");
+    let tokens: Vec<&str> = text.split(',').map(str::trim).filter(|t| !t.is_empty()).collect();
+    let n = tokens.len();
+    let mut found = vec![];
+    let mut matched = false;
+    let mut i = 0;
+    while i < n {
+        // the longest known name starting here that isn't the whole line
+        let longest = (i + 1..=n).rev().find(|&j| !(i == 0 && j == n) && known.contains(&tokens[i..j].join(", ")));
+        match longest {
+            Some(j) => { found.push(tokens[i..j].join(", ")); matched = true; i = j; }
+            None => { found.push(tokens[i].to_string()); i += 1; }
+        }
+    }
+    // nothing recognised inside it: the whole line is one artist
+    if !matched || found.is_empty() { found = vec![text]; }
+    found
+}
+
 // a song file and a Spotify track are the same only when the title matches and the artists
 // are the same set. Nothing is guessed from a like-sounding name
-fn same_track(song: &Song, track: &spotify::Track) -> bool {
+fn same_track(song: &Song, track: &spotify::Track, known: &HashSet<String>) -> bool {
     let name = |text: &str| text.trim().to_lowercase();
     if name(&song.name) != name(&track.title) { return false; }
-    let set = |names: &[&str]| -> BTreeSet<String> {
+    let set = |names: &[String]| -> BTreeSet<String> {
         names.iter().map(|n| name(n)).filter(|n| !n.is_empty()).collect()
     };
-    let theirs = set(&track.artists.split(',').map(str::trim).collect::<Vec<_>>());
+    let theirs = set(&artists_of(&track.artists, known));
     if theirs.is_empty() { return false; }
     // the song's own split-up artists when they were worked out, otherwise its single artist tag
-    let ours = if song.artists.is_empty() { set(&[song.artist.as_str()]) } else { set(&song.artists.iter().map(String::as_str).collect::<Vec<_>>()) };
+    let ours = if song.artists.is_empty() { set(std::slice::from_ref(&song.artist)) } else { set(&song.artists) };
     ours == theirs
 }
 
@@ -1050,7 +1073,7 @@ impl App {
 
     // a picture from anywhere on this Mac, decoded and laid over the one inside the song's file
     fn set_art_file(&mut self, i: usize) {
-        let Some(src) = rfd::FileDialog::new().add_filter("Image", &["jpg", "jpeg", "png", "gif", "webp", "bmp"]).pick_file() else { return };
+        let Some(src) = rfd::FileDialog::new().add_filter("Image", &["jpg", "jpeg", "png"]).pick_file() else { return };
         let Some(bytes) = fs::read(&src).ok() else {
             self.status = "Couldn't read that picture.".into();
             return;
@@ -1139,43 +1162,66 @@ impl App {
         let done: Vec<SpotifyDone> = self.spotify_rx.try_iter().collect();
         for item in done {
             match item {
-                SpotifyDone::Linked(link, result) => match result {
+                SpotifyDone::Linked(old_name, result, token) => match result {
                     Ok(list) => {
-                        let name = self.spotify_links.iter().find(|(_, l)| **l == link).map(|(n, _)| n.clone()).unwrap_or_default();
-                        let on_card = self.match_count(&list);
-                        self.status = format!("Linked: {} tracks on Spotify, {on_card} on the card", list.total);
+                        if token.is_some() { self.token = token.clone(); }
+                        let mut name = old_name.clone();
                         // a playlist that hasn't been named properly yet takes Spotify's name
-                        if !list.name.is_empty() && !name.is_empty() && (name.starts_with("New playlist") || name == link) {
+                        if !list.name.is_empty() && (name.starts_with("New playlist") || name == self.spotify_links.get(&name).cloned().unwrap_or_default()) {
                             let songs = self.playlists.remove(&name).unwrap_or_default();
+                            let old_link = self.spotify_links.remove(&name);
+                            let old_icon = self.playlist_icons.remove(&name);
                             self.playlists.insert(list.name.clone(), songs);
-                            self.view = View::Playlist(list.name.clone());
+                            if let Some(link) = old_link { self.spotify_links.insert(list.name.clone(), link); }
+                            if let Some(icon) = old_icon { self.playlist_icons.insert(list.name.clone(), icon); }
+                            name = list.name.clone();
+                            if self.view == View::Playlist(old_name.clone()) { self.view = View::Playlist(name.clone()); }
                             self.save_playlists();
                         }
                         // Spotify's own cover becomes the playlist's icon, kept on the card.
                         // It is never cropped or covered up, as Spotify's terms ask
                         if !list.cover.is_empty() && !name.is_empty() {
-                            let dir = self.icon_dir();
-                            let safe: String = name.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
-                            let file = format!("{safe}.jpg");
-                            let path = dir.join(&file);
-                            if fs::create_dir_all(&dir).is_ok() && spotify::download_cover(&list.cover, &path).is_ok() {
-                                self.icons.remove(&file);
+                            if let Some(file) = self.save_icon(&name, &list.cover, "jpg") {
                                 self.playlist_icons.insert(name.clone(), file);
-                                self.save_spotify();
                             }
                         }
-                        self.linked = Some(self.match_playlist(name, &list));
+                        let on_card = self.match_count(&list);
+                        self.status = format!("Linked: {} track{} on Spotify, {on_card} on the card", list.total, if list.total == 1 { "" } else { "s" });
+                        let linked = self.match_playlist(name.clone(), &list);
+                        // the matched files become the playlist, in Spotify's own order
+                        if !name.is_empty() {
+                            let keys: Vec<String> = linked.have.iter().map(|&i| self.songs[i].key.clone()).collect();
+                            self.playlists.insert(name.clone(), keys);
+                            self.save_playlists();
+                        }
+                        self.linked = Some(linked);
+                        self.save_spotify();
                     }
                     Err(e) => self.status = e,
                 },
                 SpotifyDone::SignedIn(Ok((access, refresh))) => {
-                    if !refresh.is_empty() { self.token = Some(access); save_token(&refresh); }
+                    self.token = Some(access);
+                    if !refresh.is_empty() { save_token(&refresh); }
                     self.login_open = false;
                     self.status = "Signed in to Spotify".into();
                 }
-                SpotifyDone::SignedIn(Err(e)) => self.status = e,
+                SpotifyDone::SignedIn(Err(e)) => {
+                    self.login_open = false;
+                    self.status = e;
+                }
             }
         }
+    }
+
+    // downloads a picture from Spotify onto the card under the playlist's name; returns the file
+    fn save_icon(&mut self, name: &str, url: &str, ext: &str) -> Option<String> {
+        let dir = self.icon_dir();
+        let safe: String = name.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
+        let file = format!("{safe}.{ext}");
+        fs::create_dir_all(&dir).ok()?;
+        spotify::download_cover(url, &dir.join(&file)).ok()?;
+        self.icons.remove(&file);
+        Some(file)
     }
 
     fn match_count(&self, list: &spotify::Playlist) -> usize {
@@ -1187,9 +1233,10 @@ impl App {
     fn match_playlist(&self, playlist: String, list: &spotify::Playlist) -> Linked {
         let mut have: Vec<usize> = Vec::new();
         let mut missing: Vec<spotify::Track> = Vec::new();
+        let known = self.known_artists();
         let mut used: HashSet<usize> = HashSet::new();
         for track in &list.tracks {
-            let found = (0..self.songs.len()).find(|&i| !used.contains(&i) && same_track(&self.songs[i], track));
+            let found = (0..self.songs.len()).find(|&i| !used.contains(&i) && same_track(&self.songs[i], track, &known));
             match found {
                 Some(i) => { used.insert(i); have.push(i); }
                 None => missing.push(track.clone()),
@@ -1198,6 +1245,9 @@ impl App {
         let total = list.total.max(list.tracks.len());
         Linked { playlist, have, missing, total }
     }
+
+    // a sign-in counts after a restart too: the refresh token on this Mac is what keeps it
+    fn spotify_signed_in(&self) -> bool { self.token.is_some() || load_token().is_some() }
 
     // fetches a playlist's public page, or the whole list when signed in
     fn link_spotify(&mut self, name: &str) {
@@ -1217,8 +1267,13 @@ impl App {
         let label = name.to_string();
         std::thread::spawn(move || {
             // signed in: the whole list, private playlists included. An access token lasts an
-            // hour, so an expired one is traded for a fresh one before falling back to the page
+            // hour and isn't kept; the refresh token on this Mac is, and buys a fresh one
             let mut token = access;
+            if token.is_none() {
+                if let Some(refresh) = &refresh {
+                    if let Ok((fresh, _)) = spotify::refresh(&client, refresh) { token = Some(fresh); }
+                }
+            }
             let mut result = Err(String::new());
             if let Some(current) = &token {
                 result = spotify::full_playlist(&id, current);
@@ -1231,9 +1286,9 @@ impl App {
                     }
                 }
             }
-            let _ = token;
+            // no sign-in, or Spotify said no: the public page, which shows at most 50 tracks
             let result = result.or_else(|_| spotify::public_playlist(&id));
-            let _ = tx.send(SpotifyDone::Linked(label, result));
+            let _ = tx.send(SpotifyDone::Linked(label, result, token));
         });
     }
 
@@ -1523,11 +1578,12 @@ impl App {
             });
             ui.separator();
             // the public page stops at 50 tracks, and shows nothing for a private playlist
-            ui.label(egui::RichText::new(if self.token.is_some() { "Signed in to Spotify." } else { "Optional: sign in to import private playlists and more than 50 tracks." }).color(spotify_grey()));
+            let signed_in = self.spotify_signed_in();
+            ui.label(egui::RichText::new(if signed_in { "Signed in to Spotify." } else { "Optional: sign in to import private playlists and more than 50 tracks." }).color(spotify_grey()));
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.client_id).id(egui::Id::new("spotify_client"))
                     .hint_text("Your Spotify app's Client ID").desired_width(240.0));
-                let text = if self.token.is_some() { "Sign in again" } else { "Sign in" };
+                let text = if signed_in { "Sign in again" } else { "Sign in" };
                 if ui.add_enabled(!self.login_open, egui::Button::new(text)).clicked() { sign_in = true; }
             });
             if self.login_open { ui.horizontal(|ui| { ui.spinner(); ui.label("Waiting for your browser..."); }); }
@@ -1634,7 +1690,7 @@ impl App {
 
     // copies a picture from this Mac into the card and uses it as the playlist's icon
     fn choose_icon(&mut self, name: &str) {
-        let Some(src) = rfd::FileDialog::new().add_filter("Image", &["jpg", "jpeg", "png", "gif", "webp", "bmp"]).pick_file() else { return };
+        let Some(src) = rfd::FileDialog::new().add_filter("Image", &["jpg", "jpeg", "png"]).pick_file() else { return };
         let ext = src.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_else(|| "png".into());
         match fs::read(&src) {
             Ok(bytes) if self.set_icon_from(name, &bytes, &ext) => self.status = "Playlist icon saved".into(),
@@ -1681,7 +1737,7 @@ impl App {
             }
             if arts.len() > 8 { ui.label(egui::RichText::new(format!("and {} more pictures", arts.len() - 8)).color(spotify_grey())); }
             ui.separator();
-            if ui.button("Choose an image file...").clicked() { from_file = true; ui.close_menu(); }
+            if ui.button("Use an image file (saved into the song)...").on_hover_text("Picks a jpg or png from this Mac and writes it into the song's file, replacing the art it carries").clicked() { from_file = true; ui.close_menu(); }
             if picked && ui.button("Back to the song's own cover").clicked() { pick = Some(None); ui.close_menu(); }
             if picked { ui.label(egui::RichText::new("Changed by hand").color(spotify_grey())); }
         });
@@ -1792,27 +1848,14 @@ impl App {
     // "Tyler, The Creator, YG" is really two artists. A name that is a whole artist
     // on some other song ("Tyler, The Creator") stays together; the rest is split on commas
     fn split_artists(&mut self) {
-        let known: HashSet<String> = self.songs.iter().map(|s| s.artist.clone()).collect();
+        let known = self.known_artists();
         for song in &mut self.songs {
-            let text = song.artist.replace(';', ",");
-            let tokens: Vec<&str> = text.split(',').map(str::trim).filter(|t| !t.is_empty()).collect();
-            let n = tokens.len();
-            let mut found = vec![];
-            let mut matched = false;
-            let mut i = 0;
-            while i < n {
-                // the longest known name starting here that isn't the whole line
-                let longest = (i + 1..=n).rev().find(|&j| !(i == 0 && j == n) && known.contains(&tokens[i..j].join(", ")));
-                match longest {
-                    Some(j) => { found.push(tokens[i..j].join(", ")); matched = true; i = j; }
-                    None => { found.push(tokens[i].to_string()); i += 1; }
-                }
-            }
-            // nothing recognised inside it: the whole line is one artist
-            if !matched || found.is_empty() { found = vec![song.artist.clone()]; }
-            song.artists = found;
+            song.artists = artists_of(&song.artist, &known);
         }
     }
+
+    // every artist name the card already knows, so "Tyler, The Creator" is not cut in two
+    fn known_artists(&self) -> HashSet<String> { self.songs.iter().map(|s| s.artist.clone()).collect() }
 
     // opens the song's album, scrolls to the song and makes it glow for a moment
     fn show_song(&mut self, i: usize) {
@@ -2975,46 +3018,52 @@ mod tests {
         spotify::Track { title: title.into(), artists: artists.into(), uri: String::new() }
     }
 
+    // the artists the card knows as whole names, the way the app builds them
+    fn known() -> HashSet<String> {
+        ["Tyler, The Creator", "LAKEY INSPIRED", "Doechii", "Daniel Caesar", "Some Body Else"]
+            .iter().map(|s| s.to_string()).collect()
+    }
+
     #[test]
     fn a_track_matches_the_same_title_and_artists() {
         let s = song("St. Chroma", "Tyler, The Creator", &["Tyler, The Creator"]);
-        assert!(same_track(&s, &track("St. Chroma", "Tyler, The Creator")));
+        assert!(same_track(&s, &track("St. Chroma", "Tyler, The Creator"), &known()));
         // case and extra spaces don't decide it
-        assert!(same_track(&s, &track("  st. chroma ", "tyler, the creator")));
+        assert!(same_track(&s, &track("  st. chroma ", "tyler, the creator"), &known()));
     }
 
     #[test]
     fn a_clean_file_never_stands_in_for_the_explicit_track() {
         let clean = song("St. Chroma (CLEAN)", "Tyler, The Creator", &["Tyler, The Creator"]);
-        assert!(!same_track(&clean, &track("St. Chroma", "Tyler, The Creator")));
+        assert!(!same_track(&clean, &track("St. Chroma", "Tyler, The Creator"), &known()));
         let explicit = song("St. Chroma", "Tyler, The Creator", &["Tyler, The Creator"]);
-        assert!(!same_track(&explicit, &track("St. Chroma (CLEAN)", "Tyler, The Creator")));
+        assert!(!same_track(&explicit, &track("St. Chroma (CLEAN)", "Tyler, The Creator"), &known()));
     }
 
     #[test]
     fn a_different_artist_is_a_different_song() {
         let s = song("Home", "LAKEY INSPIRED", &["LAKEY INSPIRED"]);
-        assert!(!same_track(&s, &track("Home", "Some Body Else")));
+        assert!(!same_track(&s, &track("Home", "Some Body Else"), &known()));
         // a missing artist is never taken on the strength of the title alone
-        assert!(!same_track(&s, &track("Home", "")));
-        assert!(!same_track(&song("Home", "", &[]), &track("Home", "LAKEY INSPIRED")));
+        assert!(!same_track(&s, &track("Home", ""), &known()));
+        assert!(!same_track(&song("Home", "", &[]), &track("Home", "LAKEY INSPIRED"), &known()));
     }
 
     #[test]
     fn the_artists_must_be_the_same_set_not_merely_overlap() {
         let s = song("Balloon (feat. Doechii)", "Tyler, The Creator, Doechii", &["Tyler, The Creator", "Doechii"]);
         // the same two, in the other order
-        assert!(same_track(&s, &track("Balloon (feat. Doechii)", "Doechii, Tyler, The Creator")));
+        assert!(same_track(&s, &track("Balloon (feat. Doechii)", "Doechii, Tyler, The Creator"), &known()));
         // a third artist on Spotify means it is not the same recording
-        assert!(!same_track(&s, &track("Balloon (feat. Doechii)", "Tyler, The Creator, Doechii, Someone")));
+        assert!(!same_track(&s, &track("Balloon (feat. Doechii)", "Tyler, The Creator, Doechii, Someone"), &known()));
         // and one short
-        assert!(!same_track(&s, &track("Balloon (feat. Doechii)", "Tyler, The Creator")));
+        assert!(!same_track(&s, &track("Balloon (feat. Doechii)", "Tyler, The Creator"), &known()));
     }
 
     #[test]
     fn a_feature_in_the_title_is_part_of_the_title() {
         let s = song("St. Chroma", "Tyler, The Creator", &["Tyler, The Creator"]);
-        assert!(!same_track(&s, &track("St. Chroma (feat. Daniel Caesar)", "Tyler, The Creator, Daniel Caesar")));
+        assert!(!same_track(&s, &track("St. Chroma (feat. Daniel Caesar)", "Tyler, The Creator, Daniel Caesar"), &known()));
     }
 
     #[test]
