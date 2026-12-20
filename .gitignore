@@ -28,3 +28,5 @@ rustc-ice-*.txt
 
 # Built app bundle from make-app.sh
 *.app
+# and the zip of it that goes up with a release
+Cardify-*.zip
