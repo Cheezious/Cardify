@@ -91,6 +91,19 @@ enum View { All, Liked, Albums, Album(AlbumId), Folder(String), Playlist(String)
 #[derive(Clone, Copy)]
 enum VideoAction { Import, Watch, Remove }
 
+// a playlist being dragged in the list on the left, kept apart from a dragged song's row number
+#[derive(Clone, Copy)]
+struct PlaylistDrag(usize);
+
+// one name moved to another place in a list, the rest keeping their order
+fn moved_name(names: &[String], from: usize, to: usize) -> Vec<String> {
+    let mut out = names.to_vec();
+    if from == to || from >= out.len() || to >= out.len() { return out; }
+    let name = out.remove(from);
+    out.insert(to, name);
+    out
+}
+
 // the picture inside the song file, or an image sitting in its folder
 fn cover_bytes(path: &Path) -> Option<Vec<u8>> {
     let embedded = lofty::read_from_path(path).ok().and_then(|f| {
@@ -213,6 +226,15 @@ fn letter_tile(ui: &mut egui::Ui, name: &str, size: f32) {
     painter.rect_filled(rect, egui::Rounding::same(size * 0.14), colour.linear_multiply(0.55));
     painter.text(rect.center(), egui::Align2::CENTER_CENTER, initials,
         egui::FontId::proportional(size * 0.42), egui::Color32::WHITE);
+}
+
+// the start of a playlist's icon file name: its name with anything odd turned into _, plus a
+// short fingerprint of the exact name, so "Rock!" and "Rock?" (or two emoji-only names) never share one file
+fn icon_stem(name: &str) -> String {
+    let safe: String = name.chars().take(40).map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
+    let mut h: u32 = 0x811c_9dc5;
+    for b in name.bytes() { h ^= b as u32; h = h.wrapping_mul(0x0100_0193); }
+    format!("{safe}-{h:08x}")
 }
 
 // draws a rating as coloured tiles; the EMC mix shows red, yellow and green side by side
@@ -626,8 +648,18 @@ struct App {
     search: String,
     length: f32,
     playlists: BTreeMap<String, Vec<String>>,
+    // the order you put the playlists in, saved on the card as playlist-order.txt
+    playlist_order: Vec<String>,
+    // the playlist you last picked in the list on the left, which the arrow keys move,
+    // and the one being renamed in place, with the name being typed
+    side_sel: Option<String>,
+    side_rename: Option<String>,
+    side_text: String,
     // a playlist's own icon on the card, and the Spotify playlist it was linked to
     playlist_icons: HashMap<String, String>,
+    // the box for renaming a playlist, and which playlist it currently holds the name of
+    rename_text: String,
+    rename_for: String,
     spotify_links: HashMap<String, String>,
     // Spotify's answer for a linked playlist: which of its tracks are on the card, and which aren't
     linked: Option<Linked>,
@@ -706,7 +738,7 @@ impl App {
             // a remembered card starts as "missing", so it loads as soon as it's found
             missing: !card.as_os_str().is_empty(),
             _stream: stream, handle, sink: None, root: card, songs: vec![], covers: HashMap::new(),
-            art_picks: HashMap::new(), icons: HashMap::new(), playlist_icons: HashMap::new(), spotify_links: HashMap::new(), linked: None, spotify_text: String::new(), spotify_rx, spotify_tx, client_id, token, login_open: false, link_for: None, show_missing: false, liked: HashSet::new(), view: View::All, suggestions: vec![], suggest_sig: (0, 0, 0, 0, 0), suggest_nonce: 0, colours: load_colours(), show_colours: false, search: String::new(), length: 0.0, playlists: BTreeMap::new(), new_name: String::new(), moves: HashMap::new(), move_text: String::new(), genres: HashMap::new(), genre_text: String::new(), album_artist: String::new(),
+            art_picks: HashMap::new(), icons: HashMap::new(), playlist_icons: HashMap::new(), rename_text: String::new(), rename_for: String::new(), spotify_links: HashMap::new(), linked: None, spotify_text: String::new(), spotify_rx, spotify_tx, client_id, token, login_open: false, link_for: None, show_missing: false, liked: HashSet::new(), view: View::All, suggestions: vec![], suggest_sig: (0, 0, 0, 0, 0), suggest_nonce: 0, colours: load_colours(), show_colours: false, search: String::new(), length: 0.0, playlists: BTreeMap::new(), playlist_order: vec![], side_sel: None, side_rename: None, side_text: String::new(), new_name: String::new(), moves: HashMap::new(), move_text: String::new(), genres: HashMap::new(), genre_text: String::new(), album_artist: String::new(),
             theme: load_theme(), queue: vec![],
             now: None, shuffle: false, repeat: false, volume: 0.8, speed: 1.0, scan: None, scanned: false, media_hold: None, glow: None, controls_w: 0.0, right_w: 0.0, videos: HashMap::new(), clips: vec![], fixes: HashMap::new(), removing: None, untagged: None, video_tx, video_rx,
             status: "Insert your card, then open it.".into(),
@@ -752,6 +784,7 @@ impl App {
                     self.clips.clear();
                     self.untagged = None;
                     self.playlists.clear();
+                    self.playlist_order.clear();
                     self.covers.clear();
                     self.view = View::All;
                     self.status = "Card removed.".into();
@@ -919,6 +952,7 @@ impl App {
                 if !key.is_empty() { list.push(key.into()); }
             }
         }
+        self.playlist_order = fs::read_to_string(root.join("playlist-order.txt")).unwrap_or_default().lines().map(String::from).collect();
         self.videos = fs::read_to_string(root.join("videos.txt")).unwrap_or_default().lines()
             .filter_map(|l| l.split_once('\t')).map(|(key, name)| (key.to_string(), name.to_string())).collect();
         self.clips = self.find_clips();
@@ -1105,6 +1139,80 @@ impl App {
         }
     }
 
+    // the playlists in the order you put them: the saved order first, then any it doesn't name yet
+    fn playlist_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for name in &self.playlist_order {
+            if self.playlists.contains_key(name) && !names.contains(name) { names.push(name.clone()); }
+        }
+        for name in self.playlists.keys() {
+            if !names.contains(name) { names.push(name.clone()); }
+        }
+        names
+    }
+
+    // saves the list's order on the card, one playlist name per line
+    fn save_playlist_order(&mut self) {
+        self.playlist_order = self.playlist_names();
+        if fs::write(self.root.join("playlist-order.txt"), self.playlist_order.join("\n")).is_err() {
+            self.status = "Couldn't save the playlist order. Is the card locked?".into();
+        }
+    }
+
+    // moves a playlist to a new place in the list on the left
+    fn move_playlist(&mut self, from: usize, to: usize) {
+        let names = self.playlist_names();
+        if from == to || from >= names.len() || to >= names.len() { return; }
+        self.playlist_order = moved_name(&names, from, to);
+        self.save_playlist_order();
+        self.status = format!("Moved “{}” to {} of {}", self.playlist_order[to], to + 1, self.playlist_order.len());
+    }
+
+    // removes a playlist, with its icon and its Spotify link
+    fn delete_playlist(&mut self, name: &str) {
+        self.playlists.remove(name);
+        self.playlist_order.retain(|n| n != name);
+        self.playlist_icons.remove(name);
+        self.spotify_links.remove(name);
+        if self.linked.as_ref().is_some_and(|l| l.playlist == name) { self.linked = None; }
+        if self.side_sel.as_deref() == Some(name) { self.side_sel = None; }
+        if self.side_rename.as_deref() == Some(name) { self.side_rename = None; }
+        self.save_playlists();
+        self.save_spotify();
+        if self.view == View::Playlist(name.to_string()) { self.view = View::All; }
+    }
+
+    // gives a playlist a new name, keeping its songs, its icon and its Spotify link
+    fn rename_playlist(&mut self, old: &str, new: &str) {
+        // names are kept in tab-separated files, so no tabs or line breaks
+        let new = new.replace(['\t', '\n', '\r'], " ").trim().to_string();
+        if new.is_empty() || new == old { return; }
+        if self.playlists.contains_key(&new) {
+            self.status = format!("There is already a playlist called {new}.");
+            return;
+        }
+        // the playlist keeps its place in the list on the left
+        let mut order = self.playlist_names();
+        let Some(songs) = self.playlists.remove(old) else { return };
+        self.playlists.insert(new.clone(), songs);
+        if let Some(at) = order.iter().position(|n| n == old) { order[at] = new.clone(); }
+        self.playlist_order = order;
+        if let Some(link) = self.spotify_links.remove(old) { self.spotify_links.insert(new.clone(), link); }
+        if let Some(icon) = self.playlist_icons.remove(old) { self.playlist_icons.insert(new.clone(), icon); }
+        if let Some(linked) = &mut self.linked {
+            if linked.playlist == old { linked.playlist = new.clone(); }
+        }
+        if self.view == View::Playlist(old.to_string()) { self.view = View::Playlist(new.clone()); }
+        if self.side_sel.as_deref() == Some(old) { self.side_sel = Some(new.clone()); }
+        if self.link_for.as_deref() == Some(old) { self.link_for = Some(new.clone()); }
+        self.rename_for = new.clone();
+        self.rename_text = new.clone();
+        self.save_playlists();
+        self.save_playlist_order();
+        self.save_spotify();
+        self.status = format!("Renamed to {new}");
+    }
+
     // a playlist's icon and the Spotify playlist it was linked to, both kept on the card:
     // "playlist name <tab> image file <tab> spotify link"
     fn save_spotify(&mut self) {
@@ -1148,13 +1256,23 @@ impl App {
     fn set_icon_from(&mut self, name: &str, bytes: &[u8], ext: &str) -> bool {
         if decode_cover(bytes.to_vec()).is_none() { return false; }
         let dir = self.icon_dir();
-        let safe: String = name.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
-        let file = format!("{safe}.{ext}");
+        let file = format!("{}.{ext}", icon_stem(name));
         if fs::create_dir_all(&dir).and_then(|_| fs::write(dir.join(&file), bytes)).is_err() { return false; }
         self.icons.remove(&file);
-        self.playlist_icons.insert(name.to_string(), file);
+        let old = self.playlist_icons.insert(name.to_string(), file.clone());
+        // the picture it replaces is no longer needed, unless another playlist uses that file
+        if let Some(old) = old.filter(|o| *o != file) { self.drop_icon_file(&old); }
         self.save_spotify();
         true
+    }
+
+    // deletes an icon file from the card when no playlist uses it any more
+    fn drop_icon_file(&mut self, file: &str) {
+        // a name read from the card is only ever a plain file name
+        if file.is_empty() || file.contains(['/', '\\']) || file == ".." { return; }
+        if self.playlist_icons.values().any(|f| f == file) { return; }
+        let _ = fs::remove_file(self.icon_dir().join(file));
+        self.icons.remove(file);
     }
 
     // the icon of a linked playlist can be re-grabbed from Spotify, or taken off the card
@@ -1166,22 +1284,31 @@ impl App {
                     Ok(list) => {
                         if token.is_some() { self.token = token.clone(); }
                         let mut name = old_name.clone();
-                        // a playlist that hasn't been named properly yet takes Spotify's name
-                        if !list.name.is_empty() && (name.starts_with("New playlist") || name == self.spotify_links.get(&name).cloned().unwrap_or_default()) {
+                        // Spotify's name ends up in a tab-separated file, so it can't carry tabs or line breaks
+                        let spotify_name = list.name.replace(['\t', '\n', '\r'], " ").trim().to_string();
+                        // a playlist that hasn't been named properly yet takes Spotify's name,
+                        // unless another playlist already has it (that one would be overwritten)
+                        if !spotify_name.is_empty() && !self.playlists.contains_key(&spotify_name)
+                            && (name.starts_with("New playlist") || name == self.spotify_links.get(&name).cloned().unwrap_or_default()) {
                             let songs = self.playlists.remove(&name).unwrap_or_default();
                             let old_link = self.spotify_links.remove(&name);
                             let old_icon = self.playlist_icons.remove(&name);
-                            self.playlists.insert(list.name.clone(), songs);
-                            if let Some(link) = old_link { self.spotify_links.insert(list.name.clone(), link); }
-                            if let Some(icon) = old_icon { self.playlist_icons.insert(list.name.clone(), icon); }
-                            name = list.name.clone();
+                            self.playlists.insert(spotify_name.clone(), songs);
+                            if let Some(link) = old_link { self.spotify_links.insert(spotify_name.clone(), link); }
+                            if let Some(icon) = old_icon { self.playlist_icons.insert(spotify_name.clone(), icon); }
+                            // the playlist keeps its place in the list on the left
+                            if let Some(at) = self.playlist_order.iter().position(|n| n == &name) { self.playlist_order[at] = spotify_name.clone(); }
+                            name = spotify_name.clone();
                             if self.view == View::Playlist(old_name.clone()) { self.view = View::Playlist(name.clone()); }
                             self.save_playlists();
+                            self.save_playlist_order();
                         }
                         // Spotify's own cover becomes the playlist's icon, kept on the card.
-                        // It is never cropped or covered up, as Spotify's terms ask
-                        if !list.cover.is_empty() && !name.is_empty() {
-                            if let Some(file) = self.save_icon(&name, &list.cover, "jpg") {
+                        // It is never cropped or covered up, as Spotify's terms ask. A picture you
+                        // chose yourself is left alone; only a Spotify one is refreshed
+                        let own_icon = self.playlist_icons.get(&name).is_some_and(|f| !f.contains(".spotify."));
+                        if !list.cover.is_empty() && !name.is_empty() && !own_icon {
+                            if let Some(file) = self.save_icon(&name, &list.cover, "spotify.jpg") {
                                 self.playlist_icons.insert(name.clone(), file);
                             }
                         }
@@ -1190,7 +1317,12 @@ impl App {
                         let linked = self.match_playlist(name.clone(), &list);
                         // the matched files become the playlist, in Spotify's own order
                         if !name.is_empty() {
-                            let keys: Vec<String> = linked.have.iter().map(|&i| self.songs[i].key.clone()).collect();
+                            let mut keys: Vec<String> = linked.have.iter().map(|&i| self.songs[i].key.clone()).collect();
+                            // songs you added yourself stay, after the Spotify ones
+                            let mut seen: HashSet<String> = keys.iter().cloned().collect();
+                            for key in self.playlists.get(&name).cloned().unwrap_or_default() {
+                                if seen.insert(key.clone()) { keys.push(key); }
+                            }
                             self.playlists.insert(name.clone(), keys);
                             self.save_playlists();
                         }
@@ -1216,8 +1348,7 @@ impl App {
     // downloads a picture from Spotify onto the card under the playlist's name; returns the file
     fn save_icon(&mut self, name: &str, url: &str, ext: &str) -> Option<String> {
         let dir = self.icon_dir();
-        let safe: String = name.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
-        let file = format!("{safe}.{ext}");
+        let file = format!("{}.{ext}", icon_stem(name));
         fs::create_dir_all(&dir).ok()?;
         spotify::download_cover(url, &dir.join(&file)).ok()?;
         self.icons.remove(&file);
@@ -1447,7 +1578,7 @@ impl App {
                         if let Some(&i) = self.queue.first() { self.play(i); }
                     }
                     let keys: Vec<String> = self.suggestions.iter().filter(|(i, _)| *i < self.songs.len()).map(|(i, _)| self.songs[*i].key.clone()).collect();
-                    let lists: Vec<String> = self.playlists.keys().cloned().collect();
+                    let lists = self.playlist_names();
                     ui.menu_button("Add all to playlist", |ui| {
                         if lists.is_empty() { ui.label("Create a playlist first"); }
                         for name in lists {
@@ -1611,6 +1742,12 @@ impl App {
         let mut remove_icon = false;
         let mut delete = false;
         let mut link = false;
+        let mut rename: Option<String> = None;
+        // the box starts out holding this playlist's current name
+        if self.rename_for != name {
+            self.rename_for = name.to_string();
+            self.rename_text = name.to_string();
+        }
         ui.horizontal_top(|ui| {
             match &icon {
                 Some(t) => { ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), egui::vec2(128.0, 128.0)))); }
@@ -1625,11 +1762,24 @@ impl App {
                     about += &format!("  ·  linked to {spotify}");
                 }
                 ui.label(egui::RichText::new(about).color(spotify_grey()));
+                // where it sits in the list on the left, and how to move it
+                let names = self.playlist_names();
+                if let Some(at) = names.iter().position(|n| n == name) {
+                    ui.label(egui::RichText::new(format!("{}. of {} in the list on the left  ·  ↑ ↓ or its ☰ handle moves it", at + 1, names.len())).size(11.0).color(spotify_grey()));
+                }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if ui.add(egui::Button::new(egui::RichText::new("▶  Play all").color(egui::Color32::BLACK)).fill(spotify_green())).clicked() {
                         play_all = true;
                     }
+                    ui.menu_button("Rename...", |ui| {
+                        let edit = ui.add(egui::TextEdit::singleline(&mut self.rename_text).id(egui::Id::new("rename_playlist")).desired_width(200.0));
+                        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if ui.button("Rename").clicked() || enter {
+                            rename = Some(self.rename_text.clone());
+                            ui.close_menu();
+                        }
+                    });
                     if ui.button("Change icon...").clicked() { change_icon = true; }
                     if self.playlist_icons.contains_key(name) && ui.button("Remove icon").clicked() { remove_icon = true; }
                     if ui.button("Link Spotify playlist...").on_hover_text("Paste a link to pull its cover and tracks").clicked() { link = true; }
@@ -1647,19 +1797,18 @@ impl App {
                 self.play(first);
             }
         }
+        // the page was drawn with the old name, so stop here and let the next frame draw it afresh
+        if let Some(new) = rename {
+            self.rename_playlist(name, &new);
+            return true;
+        }
         if change_icon { self.choose_icon(name); }
         if remove_icon {
             self.playlist_icons.remove(name);
             self.save_spotify();
         }
         if delete {
-            self.playlists.remove(name);
-            self.playlist_icons.remove(name);
-            self.spotify_links.remove(name);
-            self.linked = None;
-            self.save_playlists();
-            self.save_spotify();
-            self.view = View::All;
+            self.delete_playlist(name);
             return true;
         }
         if link { self.link_dialog(name); }
@@ -1691,7 +1840,7 @@ impl App {
     // copies a picture from this Mac into the card and uses it as the playlist's icon
     fn choose_icon(&mut self, name: &str) {
         let Some(src) = rfd::FileDialog::new().add_filter("Image", &["jpg", "jpeg", "png"]).pick_file() else { return };
-        let ext = src.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_else(|| "png".into());
+        let ext = src.extension().map(|e| e.to_string_lossy().to_lowercase()).filter(|e| ["jpg", "jpeg", "png"].contains(&e.as_str())).unwrap_or_else(|| "png".into());
         match fs::read(&src) {
             Ok(bytes) if self.set_icon_from(name, &bytes, &ext) => self.status = "Playlist icon saved".into(),
             Ok(_) => self.status = "That file isn't a picture the player can read.".into(),
@@ -1804,7 +1953,7 @@ impl App {
     fn connect_media_keys(&mut self, ctx: egui::Context) {
         // Windows needs a window handle for media keys, and crashes without one
         if cfg!(windows) { return; }
-        let config = PlatformConfig { dbus_name: "card_player", display_name: "Card Player", hwnd: None };
+        let config = PlatformConfig { dbus_name: "cardify", display_name: "Cardify", hwnd: None };
         let Ok(mut media) = MediaControls::new(config) else { return };
         let (sender, receiver) = mpsc::channel();
         if media.attach(move |event| {
@@ -2292,7 +2441,9 @@ impl App {
                 View::Most => self.plays(&s.key) > 0,
                 View::Playlist(p) => self.playlists.get(p).is_some_and(|l| l.contains(&s.key)),
             };
-            in_view && s.key.to_lowercase().contains(&q) && self.label_ok(&format!("song\t{}", s.key))
+            in_view
+                && (q.is_empty() || [&s.name, &s.artist, &s.album.0, &s.key].iter().any(|t| t.to_lowercase().contains(&q)))
+                && (self.filter.is_empty() || self.label_ok(&format!("song\t{}", s.key)))
         }).collect();
         if self.view == View::Suggestions {
             // the suggestions are already in their own order, and there are only a few
@@ -2410,7 +2561,7 @@ impl App {
                     }
                     ui.menu_button("+", |ui| {
                         if self.playlists.is_empty() { ui.label("Create a playlist first"); }
-                        for name in self.playlists.keys() {
+                        for name in self.playlist_names() {
                             if ui.button(format!("Add to {name}")).clicked() {
                                 add = Some((name.clone(), i));
                                 ui.close_menu();
@@ -2573,13 +2724,34 @@ impl eframe::App for App {
         // Space pauses, unless you're typing; taken before buttons can react to it
         let typing = ctx.memory(|m| m.focused().is_some_and(|f| {
             f == egui::Id::new("search") || f == egui::Id::new("new_playlist") || f == egui::Id::new("artist_filter")
-                || f == egui::Id::new("move_album") || f == egui::Id::new("genre_custom")
+                || f == egui::Id::new("move_album") || f == egui::Id::new("genre_custom") || f == egui::Id::new("rename_playlist")
+                || f == egui::Id::new("playlist_rename")
                 || f == egui::Id::new("spotify_link") || f == egui::Id::new("spotify_client")
                 // the tag boxes on the missing-tags page, which are named after their song
                 || self.fixes.keys().any(|k| f == egui::Id::new(("fix_name", k)) || f == egui::Id::new(("fix_artist", k)) || f == egui::Id::new(("fix_album", k)))
         }));
         if !typing && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
             self.play_pause();
+        }
+        // up and down arrows move the playlist you picked in the list on the left, one place per
+        // press (the page you're on when you never picked one); left alone while typing
+        if ctx.memory(|m| m.focused().is_none() && !m.any_popup_open()) {
+            let names = self.playlist_names();
+            let picked = self.side_sel.clone().filter(|n| names.contains(n));
+            let target = picked.or(match &self.view { View::Playlist(n) => Some(n.clone()), _ => None });
+            if let Some(name) = target {
+                if let Some(at) = names.iter().position(|n| n == &name) {
+                    let mut to = at;
+                    for (key, dir) in [(egui::Key::ArrowUp, -1isize), (egui::Key::ArrowDown, 1)] {
+                        let pressed = ctx.input_mut(|i| i.count_and_consume_key(egui::Modifiers::NONE, key));
+                        for _ in 0..pressed { to = (to as isize + dir).clamp(0, names.len() as isize - 1) as usize; }
+                    }
+                    if to != at {
+                        self.move_playlist(at, to);
+                        self.side_sel = Some(name);
+                    }
+                }
+            }
         }
         // arrow keys: tap to skip 5s, hold to speed through the song
         let mut key_dir = None;
@@ -2605,7 +2777,7 @@ impl eframe::App for App {
         self.refresh_suggestions();
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                let title = egui::RichText::new("Card Player").size(22.0).strong().color(spotify_green());
+                let title = egui::RichText::new("Cardify").size(22.0).strong().color(spotify_green());
                 ui.label(title);
                 if ui.button("Open music card").clicked() {
                     self.pick_card();
@@ -2802,25 +2974,94 @@ impl eframe::App for App {
                 ui.separator();
                 ui.strong("Playlists");
                 // each playlist shows its own icon, or a tile of its initials
-                let names: Vec<String> = self.playlists.keys().cloned().collect();
-                for name in names {
+                let names = self.playlist_names();
+                let mut edges = Vec::new(); // where each playlist row sits, for dropping
+                let (mut open, mut start_rename, mut done_rename) = (None, None, None);
+                let (mut up, mut down, mut delete) = (None, None, None);
+                for (at, name) in names.into_iter().enumerate() {
                     let chosen = self.view == View::Playlist(name.clone());
                     let icon = self.playlist_icon(ctx, &name);
+                    let renaming = self.side_rename.as_deref() == Some(name.as_str());
                     let row = ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
+                        // hold this handle and drag the playlist to its new place
+                        ui.dnd_drag_source(egui::Id::new(("playlist_handle", &name)), PlaylistDrag(at), |ui| {
+                            ui.add_sized([16.0, 22.0], egui::Label::new("☰").selectable(false)).on_hover_text("Drag to move this playlist");
+                        });
                         match &icon {
                             Some(t) => { ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), egui::vec2(22.0, 22.0))).rounding(4.0)); }
                             None => letter_tile(ui, &name, 22.0),
                         }
-                        ui.selectable_label(chosen, &name)
-                    }).response;
-                    if row.interact(egui::Sense::click()).clicked() { self.view = View::Playlist(name); }
+                        // a playlist is renamed where it sits, in the list
+                        let name_row = if renaming {
+                            ui.add(egui::TextEdit::singleline(&mut self.side_text).id(egui::Id::new("playlist_rename")).desired_width(150.0))
+                        } else {
+                            ui.selectable_label(chosen, &name)
+                        };
+                        // right-click a playlist to run it from the list
+                        name_row.context_menu(|ui| {
+                            if ui.button("Open").clicked() { open = Some(name.clone()); ui.close_menu(); }
+                            if ui.button("Rename...").clicked() { start_rename = Some(name.clone()); ui.close_menu(); }
+                            ui.separator();
+                            if ui.button("Move up").clicked() { up = Some(at); ui.close_menu(); }
+                            if ui.button("Move down").clicked() { down = Some(at); ui.close_menu(); }
+                            ui.separator();
+                            if ui.button("Delete playlist").clicked() { delete = Some(name.clone()); ui.close_menu(); }
+                        });
+                        name_row
+                    });
+                    let name_row = row.inner;
+                    edges.push(row.response.rect);
+                    // typing a new name: Enter or clicking away keeps it, Escape drops it
+                    if renaming {
+                        if !name_row.has_focus() && !name_row.lost_focus() { name_row.request_focus(); }
+                        let (enter, escape) = ctx.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+                        if escape || enter || name_row.lost_focus() {
+                            if !escape { done_rename = Some((name.clone(), self.side_text.clone())); }
+                            self.side_rename = None;
+                        }
+                    } else if name_row.clicked() {
+                        // a click opens the playlist and remembers it, for the arrow keys
+                        open = Some(name.clone());
+                    }
                 }
+                // show where the held playlist would land, and move it when you let go
+                if let Some(from) = egui::DragAndDrop::payload::<PlaylistDrag>(ctx).map(|p| p.0) {
+                    if let Some(pointer) = ctx.input(|i| i.pointer.interact_pos()) {
+                        let view = ui.clip_rect();
+                        if view.x_range().contains(pointer.x) && !edges.is_empty() {
+                            // near the top or bottom of the list, scroll while holding the playlist
+                            let speed = 600.0 * ctx.input(|i| i.stable_dt).min(0.05);
+                            if pointer.y < view.top() + 50.0 { ui.scroll_with_delta(egui::vec2(0.0, speed)); }
+                            if pointer.y > view.bottom() - 50.0 { ui.scroll_with_delta(egui::vec2(0.0, -speed)); }
+                            ctx.request_repaint();
+                            let y = pointer.y.clamp(view.top(), view.bottom());
+                            let to = edges.iter().position(|e| y <= e.bottom()).unwrap_or(edges.len() - 1);
+                            let line = if from < to { edges[to].bottom() } else { edges[to].top() };
+                            ui.painter().hline(edges[to].x_range(), line, ui.visuals().selection.stroke);
+                            if ctx.input(|i| i.pointer.any_released()) {
+                                egui::DragAndDrop::clear_payload(ctx);
+                                self.move_playlist(from, to);
+                            }
+                        }
+                    }
+                }
+                // the list's own menu, and a name just typed
+                if let Some(name) = open { self.side_sel = Some(name.clone()); self.view = View::Playlist(name); }
+                if let Some(name) = start_rename {
+                    self.side_text = name.clone();
+                    self.side_rename = Some(name);
+                }
+                if let Some((old, new)) = done_rename { self.rename_playlist(&old, &new); }
+                if let Some(at) = up { self.move_playlist(at, at.saturating_sub(1)); }
+                if let Some(at) = down { self.move_playlist(at, at + 1); }
+                if let Some(name) = delete { self.delete_playlist(&name); }
                 ui.add(egui::TextEdit::singleline(&mut self.new_name).id(egui::Id::new("new_playlist")).hint_text("Name").desired_width(120.0));
                 if ui.button("Create playlist").clicked() && !self.songs.is_empty() {
                     let name = self.new_name.trim().replace('\t', " ");
                     if !name.is_empty() {
                         self.playlists.entry(name.clone()).or_default();
+                        self.side_sel = Some(name.clone());
                         self.view = View::Playlist(name);
                         self.new_name.clear();
                         self.save_playlists();
@@ -2991,7 +3232,7 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default().with_icon(egui::IconData::default()),
         ..Default::default()
     };
-    eframe::run_native("Card Player", options, Box::new(|cc| {
+    eframe::run_native("Cardify", options, Box::new(|cc| {
         let mut app = App::new();
         app.connect_media_keys(cc.egui_ctx.clone());
         if let Some(zoom) = fs::read_to_string(zoom_file()).ok().and_then(|z| z.trim().parse::<f32>().ok()) {
@@ -3076,5 +3317,16 @@ mod tests {
         };
         assert_eq!(colour("Favourite Tyler songs"), colour("Favourite Tyler songs"));
         assert_ne!(colour("Favourite Tyler songs"), colour("Gym"));
+    }
+
+    #[test]
+    fn a_playlist_moves_to_another_place_in_the_list() {
+        let names: Vec<String> = ["Gym", "Focus", "Drive"].iter().map(|s| s.to_string()).collect();
+        let list = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(moved_name(&names, 0, 2), list(&["Focus", "Drive", "Gym"]));
+        assert_eq!(moved_name(&names, 2, 0), list(&["Drive", "Gym", "Focus"]));
+        // a place outside the list leaves the order as it was
+        assert_eq!(moved_name(&names, 0, 5), names);
+        assert_eq!(moved_name(&names, 1, 1), names);
     }
 }

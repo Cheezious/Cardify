@@ -286,7 +286,7 @@ pub fn wait_for_code(login: &Login) -> Result<String, String> {
     reader.read_line(&mut request).map_err(|e| e.to_string())?;
     let query = request.split_whitespace().nth(1).unwrap_or_default();
     let answer = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
-        <html><body style=\"font-family:sans-serif;padding:2em\"><h2>Card Player is signed in.</h2>\
+        <html><body style=\"font-family:sans-serif;padding:2em\"><h2>Cardify is signed in.</h2>\
         <p>You can close this tab and go back to the player.</p></body></html>";
     let _ = stream.write_all(answer.as_bytes());
     let _ = stream.flush();
@@ -306,7 +306,12 @@ fn decode(text: &str) -> String {
     let mut at = 0;
     while at < bytes.len() {
         if bytes[at] == b'%' && at + 2 < bytes.len() {
-            if let Ok(value) = u8::from_str_radix(&text[at + 1..at + 3], 16) { out.push(value); at += 3; continue; }
+            // look at the two bytes after the %, not the text, so a letter like é can't be cut in half
+            let pair = &bytes[at + 1..at + 3];
+            if pair.iter().all(u8::is_ascii_hexdigit) {
+                let hex = [pair[0] as char, pair[1] as char].iter().collect::<String>();
+                if let Ok(value) = u8::from_str_radix(&hex, 16) { out.push(value); at += 3; continue; }
+            }
         }
         out.push(if bytes[at] == b'+' { b' ' } else { bytes[at] });
         at += 1;

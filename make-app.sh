@@ -1,22 +1,23 @@
 #!/bin/bash
-# Builds "Card Player.app" next to this script (macOS only)
+# Builds "Cardify.app" next to this script (macOS only)
 set -e
 cd "$(dirname "$0")"
 cargo build --release
-APP="Card Player.app"
+APP="Cardify.app"
 mkdir -p "$APP/Contents/MacOS"
-cp target/release/card-player "$APP/Contents/MacOS/card-player"
+cp target/release/cardify "$APP/Contents/MacOS/cardify"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Card Player</string>
-  <key>CFBundleIdentifier</key><string>local.cardplayer</string>
-  <key>CFBundleExecutable</key><string>card-player</string>
+  <key>CFBundleName</key><string>Cardify</string>
+  <key>CFBundleDisplayName</key><string>Cardify</string>
+  <key>CFBundleIdentifier</key><string>local.cardify</string>
+  <key>CFBundleExecutable</key><string>cardify</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSRemovableVolumesUsageDescription</key><string>Card Player reads the music on your card.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>Cardify reads the music on your card.</string>
 </dict></plist>
 PLIST
 # use icon.png, if there is one, as the app's picture

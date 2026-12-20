@@ -737,7 +737,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "card-player"
+name = "cardify"
 version = "0.1.0"
 dependencies = [
  "chrono",
