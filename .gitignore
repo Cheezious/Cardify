@@ -30,3 +30,5 @@ rustc-ice-*.txt
 *.app
 # and the zip of it that goes up with a release
 Cardify-*.zip
+# the folder the Windows release is zipped from
+Cardify-*-windows-x64/
