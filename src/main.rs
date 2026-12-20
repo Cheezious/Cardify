@@ -286,16 +286,71 @@ fn load_theme() -> String {
     fs::read_to_string(theme_file()).unwrap_or_else(|_| "Spotify".into())
 }
 
-// your own background, highlight and text colours, saved as nine numbers
-fn load_colours() -> [[u8; 3]; 3] {
-    let text = fs::read_to_string(colour_file()).unwrap_or_default();
-    let n: Vec<u8> = text.split_whitespace().filter_map(|v| v.parse().ok()).collect();
-    if n.len() != 9 { return [[24, 24, 32], [120, 80, 200], [235, 235, 240]]; }
-    [[n[0], n[1], n[2]], [n[3], n[4], n[5]], [n[6], n[7], n[8]]]
+// your own background, highlight, text and accent colours, saved as twelve numbers
+// (older files hold nine: the accent was the app's own green then)
+fn load_colours() -> [[u8; 3]; 4] {
+    colours_from(&fs::read_to_string(colour_file()).unwrap_or_default())
 }
 
-fn custom(c: [[u8; 3]; 3]) -> egui::Visuals {
-    let [bg, accent, text] = c.map(|[r, g, b]| egui::Color32::from_rgb(r, g, b));
+fn colours_from(text: &str) -> [[u8; 3]; 4] {
+    let n: Vec<u8> = text.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+    if n.len() < 9 { return [[24, 24, 32], [120, 80, 200], [235, 235, 240], [30, 215, 96]]; }
+    let accent = if n.len() >= 12 { [n[9], n[10], n[11]] } else { [30, 215, 96] };
+    [[n[0], n[1], n[2]], [n[3], n[4], n[5]], [n[6], n[7], n[8]], accent]
+}
+
+// what you can change about how the player looks, kept in ~/.card-player-look:
+// "play icon", "pause icon", then the progress bar's colour and how thick it is
+struct Look {
+    play_icon: String,
+    pause_icon: String,
+    bar: [u8; 3],
+    bar_height: f32,
+}
+
+fn look_file() -> PathBuf { home().join(".card-player-look") }
+
+impl Default for Look {
+    fn default() -> Self {
+        Look { play_icon: "▶".into(), pause_icon: "⏸".into(), bar: [30, 215, 96], bar_height: 8.0 }
+    }
+}
+
+fn load_look() -> Look {
+    look_from(&fs::read_to_string(look_file()).unwrap_or_default())
+}
+
+fn look_from(text: &str) -> Look {
+    let mut look = Look::default();
+    let lines: Vec<&str> = text.lines().collect();
+    // the icons are whatever you typed, so a line of its own each; a blank one falls back to the default
+    if let Some(icon) = lines.first().map(|l| l.trim()).filter(|i| !i.is_empty()) { look.play_icon = icon.into(); }
+    if let Some(icon) = lines.get(1).map(|l| l.trim()).filter(|i| !i.is_empty()) { look.pause_icon = icon.into(); }
+    if let Some(bar) = lines.get(2) {
+        let n: Vec<u8> = bar.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+        if n.len() == 3 { look.bar = [n[0], n[1], n[2]]; }
+    }
+    if let Some(height) = lines.get(3).and_then(|h| h.trim().parse::<f32>().ok()) { look.bar_height = height.clamp(2.0, 24.0); }
+    look
+}
+
+fn save_look(look: &Look) {
+    // the icons sit on lines of their own, so a tab or a line break in them would break the file
+    let clean = |icon: &str| icon.replace(['\t', '\n', '\r'], " ").trim().to_string();
+    let text = format!("{}\n{}\n{} {} {}\n{}\n",
+        clean(&look.play_icon), clean(&look.pause_icon),
+        look.bar[0], look.bar[1], look.bar[2], look.bar_height);
+    let _ = fs::write(look_file(), text);
+}
+
+// the accent the app draws itself in: its title, the round play button and the progress bar
+fn accent_of(c: [[u8; 3]; 4]) -> egui::Color32 {
+    let [r, g, b] = c[3];
+    egui::Color32::from_rgb(r, g, b)
+}
+
+fn custom(c: [[u8; 3]; 4]) -> egui::Visuals {
+    let [bg, accent, text] = [c[0], c[1], c[2]].map(|[r, g, b]| egui::Color32::from_rgb(r, g, b));
     let bright = c[0].iter().map(|&v| v as u32).sum::<u32>() > 382;
     let mut v = if bright { egui::Visuals::light() } else { egui::Visuals::dark() };
     v.panel_fill = bg;
@@ -695,7 +750,9 @@ struct App {
     genre_text: String,
     album_artist: String,
     theme: String,
-    colours: [[u8; 3]; 3],
+    colours: [[u8; 3]; 4],
+    // how the player looks otherwise: the play and pause icons, and the progress bar
+    look: Look,
     show_colours: bool,
     queue: Vec<usize>,
     now: Option<usize>,
@@ -752,7 +809,7 @@ impl App {
             // a remembered card starts as "missing", so it loads as soon as it's found
             missing: !card.as_os_str().is_empty(),
             _stream: stream, handle, sink: None, root: card, songs: vec![], covers: HashMap::new(),
-            art_picks: HashMap::new(), icons: HashMap::new(), playlist_icons: HashMap::new(), rename_text: String::new(), rename_for: String::new(), spotify_links: HashMap::new(), linked: None, spotify_text: String::new(), spotify_rx, spotify_tx, client_id, token, login_open: false, link_for: None, show_missing: false, liked: HashSet::new(), view: View::All, suggestions: vec![], suggest_sig: (0, 0, 0, 0, 0), suggest_nonce: 0, colours: load_colours(), show_colours: false, search: String::new(), length: 0.0, seek_len: 0.0, last_seek: None, playlists: BTreeMap::new(), playlist_order: vec![], side_sel: None, side_rename: None, side_text: String::new(), new_name: String::new(), moves: HashMap::new(), move_text: String::new(), genres: HashMap::new(), genre_text: String::new(), album_artist: String::new(),
+            art_picks: HashMap::new(), icons: HashMap::new(), playlist_icons: HashMap::new(), rename_text: String::new(), rename_for: String::new(), spotify_links: HashMap::new(), linked: None, spotify_text: String::new(), spotify_rx, spotify_tx, client_id, token, login_open: false, link_for: None, show_missing: false, liked: HashSet::new(), view: View::All, suggestions: vec![], suggest_sig: (0, 0, 0, 0, 0), suggest_nonce: 0, colours: load_colours(), look: load_look(), show_colours: false, search: String::new(), length: 0.0, seek_len: 0.0, last_seek: None, playlists: BTreeMap::new(), playlist_order: vec![], side_sel: None, side_rename: None, side_text: String::new(), new_name: String::new(), moves: HashMap::new(), move_text: String::new(), genres: HashMap::new(), genre_text: String::new(), album_artist: String::new(),
             theme: load_theme(), queue: vec![],
             now: None, shuffle: false, repeat: false, volume: 0.8, speed: 1.0, scan: None, scanned: false, media_hold: None, glow: None, controls_w: 0.0, right_w: 0.0, videos: HashMap::new(), clips: vec![], fixes: HashMap::new(), removing: None, untagged: None, video_tx, video_rx,
             status: "Insert your card, then open it.".into(),
@@ -1539,6 +1596,8 @@ impl App {
         };
         let empty = self.suggestions.is_empty();
         if below && empty { return None; }
+        // the cards and the Play all buttons are drawn in the accent, like the rest of the app
+        let accent = accent_of(self.colours);
         if !below {
             let text = if empty {
                 "Play a few songs and this fills up."
@@ -1565,11 +1624,11 @@ impl App {
                             Some(t) => { painter.image(t.id(), art_rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE); }
                             None => { painter.rect_filled(art_rect, egui::Rounding::same(6.0), egui::Color32::from_rgb(60, 60, 60)); }
                         }
-                        // the green play button that drops in when you point at a card
+                        // the play button that drops in when you point at a card
                         if hot {
                             let centre = art_rect.max - egui::vec2(20.0, 20.0);
-                            painter.circle_filled(centre, 18.0, spotify_green());
-                            painter.text(centre, egui::Align2::CENTER_CENTER, "▶", egui::FontId::proportional(16.0), egui::Color32::BLACK);
+                            painter.circle_filled(centre, 18.0, accent);
+                            painter.text(centre, egui::Align2::CENTER_CENTER, &self.look.play_icon, egui::FontId::proportional(16.0), egui::Color32::BLACK);
                         }
                         if response.on_hover_text(&reason).clicked() { play = Some(i); }
                         ui.add_space(4.0);
@@ -1597,7 +1656,7 @@ impl App {
                     self.refresh_suggestions();
                 }
                 if !self.suggestions.is_empty() {
-                    if ui.add(egui::Button::new(egui::RichText::new("▶  Play all").color(egui::Color32::BLACK)).fill(spotify_green())).clicked() {
+                    if ui.add(egui::Button::new(egui::RichText::new(format!("{}  Play all", self.look.play_icon)).color(egui::Color32::BLACK)).fill(accent_of(self.colours))).clicked() {
                         self.queue = self.visible();
                         if let Some(&i) = self.queue.first() { self.play(i); }
                     }
@@ -1793,7 +1852,7 @@ impl App {
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.add(egui::Button::new(egui::RichText::new("▶  Play all").color(egui::Color32::BLACK)).fill(spotify_green())).clicked() {
+                    if ui.add(egui::Button::new(egui::RichText::new(format!("{}  Play all", self.look.play_icon)).color(egui::Color32::BLACK)).fill(accent_of(self.colours))).clicked() {
                         play_all = true;
                     }
                     ui.menu_button("Rename...", |ui| {
@@ -2441,9 +2500,14 @@ impl App {
     fn progress(&mut self, ui: &mut egui::Ui) {
         let time = |s: f32| format!("{}:{:02}", s as u32 / 60, s as u32 % 60);
         let mut pos = self.heard().min(self.length);
+        // the bar has a colour and a thickness of its own, set in the colours window
+        let [r, g, b] = self.look.bar;
         ui.horizontal(|ui| {
             ui.label(time(pos));
             ui.spacing_mut().slider_width = (ui.available_width() - 60.0).max(100.0);
+            ui.spacing_mut().slider_rail_height = self.look.bar_height;
+            // the filled part of a slider is drawn in the selection colour
+            ui.visuals_mut().selection.bg_fill = egui::Color32::from_rgb(r, g, b);
             let bar = egui::Slider::new(&mut pos, 0.0..=self.length.max(1.0)).show_value(false).trailing_fill(true);
             let knob = ui.add_enabled(self.sink.is_some(), bar);
             // while held still, replay one second from that spot instead of jumping every frame
@@ -2758,27 +2822,53 @@ impl eframe::App for App {
         }
         self.plain_theme(ctx);
         let mut changed = false;
+        // the accent as it was, so a progress bar wearing it can follow it
+        let accent_before = self.colours[3];
         self.spotify_done();
         self.spotify_window(ctx);
-        egui::Window::new("Your colours").open(&mut self.show_colours).resizable(false).show(ctx, |ui| {
-            for (colour, name) in self.colours.iter_mut().zip(["Background", "Highlight and buttons", "Text"]) {
+        egui::Window::new("Your look").open(&mut self.show_colours).resizable(false).show(ctx, |ui| {
+            for (colour, name) in self.colours.iter_mut().zip(["Background", "Highlight and buttons", "Text", "Accent: title, play button, progress bar"]) {
                 ui.horizontal(|ui| {
                     changed |= ui.color_edit_button_srgb(colour).changed();
                     ui.label(name);
                 });
             }
+            ui.separator();
+            // the icons on the round button: any character or emoji you like
+            let mut icon_changed = false;
+            ui.horizontal(|ui| {
+                ui.label("Play icon");
+                icon_changed |= ui.add(egui::TextEdit::singleline(&mut self.look.play_icon).id(egui::Id::new("play_icon"))
+                    .desired_width(46.0).char_limit(4)).changed();
+                ui.label("Pause icon");
+                icon_changed |= ui.add(egui::TextEdit::singleline(&mut self.look.pause_icon).id(egui::Id::new("pause_icon"))
+                    .desired_width(46.0).char_limit(4)).changed();
+            });
+            ui.horizontal(|ui| {
+                ui.label("Progress bar");
+                icon_changed |= ui.color_edit_button_srgb(&mut self.look.bar).changed();
+                ui.add(egui::DragValue::new(&mut self.look.bar_height).clamp_range(2.0..=24.0).speed(0.5))
+                    .on_hover_text("How thick it is");
+            });
+            if icon_changed { save_look(&self.look); }
         });
         if changed {
             self.theme = "Custom".into();
             let numbers: Vec<String> = self.colours.iter().flatten().map(u8::to_string).collect();
             let _ = fs::write(colour_file(), numbers.join(" "));
             let _ = fs::write(theme_file(), "Custom");
+            // a progress bar still wearing the old accent moves with it, unless you picked its own
+            let accent = self.colours[3];
+            if accent != accent_before && self.look.bar == accent_before {
+                self.look.bar = accent;
+                save_look(&self.look);
+            }
         }
         // Space pauses, unless you're typing; taken before buttons can react to it
         let typing = ctx.memory(|m| m.focused().is_some_and(|f| {
             f == egui::Id::new("search") || f == egui::Id::new("new_playlist") || f == egui::Id::new("artist_filter")
                 || f == egui::Id::new("move_album") || f == egui::Id::new("genre_custom") || f == egui::Id::new("rename_playlist")
-                || f == egui::Id::new("playlist_rename")
+                || f == egui::Id::new("playlist_rename") || f == egui::Id::new("play_icon") || f == egui::Id::new("pause_icon")
                 || f == egui::Id::new("spotify_link") || f == egui::Id::new("spotify_client")
                 // the tag boxes on the missing-tags page, which are named after their song
                 || self.fixes.keys().any(|k| f == egui::Id::new(("fix_name", k)) || f == egui::Id::new(("fix_artist", k)) || f == egui::Id::new(("fix_album", k)))
@@ -2830,7 +2920,7 @@ impl eframe::App for App {
         self.refresh_suggestions();
         egui::TopBottomPanel::top("top").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                let title = egui::RichText::new("Cardify").size(22.0).strong().color(spotify_green());
+                let title = egui::RichText::new("Cardify").size(22.0).strong().color(accent_of(self.colours));
                 ui.label(title);
                 if ui.button("Open music card").clicked() {
                     self.pick_card();
@@ -2845,7 +2935,7 @@ impl eframe::App for App {
                 let shortcut = if cfg!(target_os = "macos") { "Cmd+R" } else { "Ctrl+R" };
                 if ui.add(button).on_hover_text(format!("{hint} ({shortcut})")).clicked() { self.refresh(); }
                 ui.add(egui::TextEdit::singleline(&mut self.search).id(egui::Id::new("search")).hint_text("Search"));
-                if ui.button("Colours").clicked() { self.show_colours = !self.show_colours; }
+                if ui.button("Look").on_hover_text("Colours, the play button's icons, and the progress bar").clicked() { self.show_colours = !self.show_colours; }
                 if ui.button("Spotify").on_hover_text("Sign in, or link a playlist to its Spotify page").clicked() {
                     // the sign-in lives with the current playlist when there is one
                     self.link_for = match &self.view { View::Playlist(name) => Some(name.clone()), _ => self.playlists.keys().next().cloned() };
@@ -2952,8 +3042,9 @@ impl eframe::App for App {
                         let back = ui.button("⏪ 5s").on_hover_text("Hold to rewind faster");
                         if back.clicked() && !self.scanned { self.skip(-5.0); }
                         if back.is_pointer_button_down_on() { button_dir = Some(-1.0); }
-                        let label = egui::RichText::new(if playing { "⏸" } else { "▶" }).size(18.0).color(egui::Color32::BLACK);
-                        let round = egui::Button::new(label).min_size(egui::vec2(38.0, 38.0)).fill(spotify_green()).rounding(19.0);
+                        let icon = if playing { &self.look.pause_icon } else { &self.look.play_icon };
+                        let label = egui::RichText::new(icon).size(18.0).color(egui::Color32::BLACK);
+                        let round = egui::Button::new(label).min_size(egui::vec2(38.0, 38.0)).fill(accent_of(self.colours)).rounding(19.0);
                         if ui.add(round).on_hover_text(if playing { "Pause" } else { "Play" }).clicked() { self.play_pause(); }
                         let forward = ui.button("5s ⏩").on_hover_text("Hold to fast forward");
                         if forward.clicked() && !self.scanned { self.skip(5.0); }
@@ -3030,7 +3121,7 @@ impl eframe::App for App {
                 let names = self.playlist_names();
                 let mut edges = Vec::new(); // where each playlist row sits, for dropping
                 let (mut open, mut start_rename, mut done_rename) = (None, None, None);
-                let (mut up, mut down, mut delete) = (None, None, None);
+                let mut delete = None;
                 for (at, name) in names.into_iter().enumerate() {
                     let chosen = self.view == View::Playlist(name.clone());
                     let icon = self.playlist_icon(ctx, &name);
@@ -3051,15 +3142,10 @@ impl eframe::App for App {
                         } else {
                             ui.selectable_label(chosen, &name)
                         };
-                        // right-click a playlist to run it from the list
+                        // right-click a playlist for its two choices: rename it here, or delete it
                         name_row.context_menu(|ui| {
-                            if ui.button("Open").clicked() { open = Some(name.clone()); ui.close_menu(); }
-                            if ui.button("Rename...").clicked() { start_rename = Some(name.clone()); ui.close_menu(); }
-                            ui.separator();
-                            if ui.button("Move up").clicked() { up = Some(at); ui.close_menu(); }
-                            if ui.button("Move down").clicked() { down = Some(at); ui.close_menu(); }
-                            ui.separator();
-                            if ui.button("Delete playlist").clicked() { delete = Some(name.clone()); ui.close_menu(); }
+                            if ui.button("Rename").clicked() { start_rename = Some(name.clone()); ui.close_menu(); }
+                            if ui.button("Delete").clicked() { delete = Some(name.clone()); ui.close_menu(); }
                         });
                         name_row
                     });
@@ -3106,8 +3192,6 @@ impl eframe::App for App {
                     self.side_rename = Some(name);
                 }
                 if let Some((old, new)) = done_rename { self.rename_playlist(&old, &new); }
-                if let Some(at) = up { self.move_playlist(at, at.saturating_sub(1)); }
-                if let Some(at) = down { self.move_playlist(at, at + 1); }
                 if let Some(name) = delete { self.delete_playlist(&name); }
                 ui.add(egui::TextEdit::singleline(&mut self.new_name).id(egui::Id::new("new_playlist")).hint_text("Name").desired_width(120.0));
                 if ui.button("Create playlist").clicked() && !self.songs.is_empty() {
@@ -3386,6 +3470,35 @@ mod tests {
         assert!((played_seconds(song, 0.5) - 299.4).abs() < 0.01);
         // a speed of 0 can't be asked for anything
         assert!(played_seconds(song, 0.0).is_finite());
+    }
+
+    #[test]
+    fn a_colour_file_without_an_accent_keeps_the_green() {
+        // files saved before the accent existed hold nine numbers, and must still load
+        let old = colours_from("24 24 32 120 80 200 235 235 240");
+        assert_eq!([old[0], old[1], old[2]], [[24, 24, 32], [120, 80, 200], [235, 235, 240]]);
+        assert_eq!(old[3], [30, 215, 96]);
+        // and a file with one keeps it
+        let new = colours_from("10 10 12 90 90 200 240 240 240 200 40 90");
+        assert_eq!(new[3], [200, 40, 90]);
+        assert_eq!(accent_of(new), egui::Color32::from_rgb(200, 40, 90));
+        // anything that isn't a colour file is the default
+        assert_eq!(colours_from(""), colours_from("nonsense"));
+    }
+
+    #[test]
+    fn the_icons_and_the_bar_are_read_back_from_their_file() {
+        let look = look_from("⏵\n⏸\n200 40 90\n14\n");
+        assert_eq!(look.play_icon, "⏵");
+        assert_eq!(look.pause_icon, "⏸");
+        assert_eq!(look.bar, [200, 40, 90]);
+        assert_eq!(look.bar_height, 14.0);
+        // a blank icon falls back rather than leaving an empty button, and the thickness stays sane
+        let empty = look_from("\n\n\n99\n");
+        assert_eq!(empty.play_icon, Look::default().play_icon);
+        assert_eq!(empty.pause_icon, Look::default().pause_icon);
+        assert_eq!(empty.bar, Look::default().bar);
+        assert_eq!(empty.bar_height, 24.0);
     }
 
     #[test]
