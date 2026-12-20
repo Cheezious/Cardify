@@ -5,6 +5,7 @@ Cardify plays the music on a music card (the kind with a microSD card in it).
 - **Playlists you can rearrange.** Each playlist in the sidebar has a ☰ handle: drag it up or down, or pick the playlist and press ↑ / ↓. Right-click one to open, rename, move or delete it, and names are edited right there in the list. The order is saved on the card as `playlist-order.txt`, so it comes back with the same card.
 - **Renamed to Cardify.** The app, its bundle and its window title are Cardify now. Your theme, remembered card and Spotify sign-in carry over.
 - Percent-escapes in Spotify playlist links are decoded byte by byte, so a title with an accent no longer breaks.
+- Jumping with the number keys, or by dragging the progress bar, lands where you asked at any playback speed. It used to run past the end of the song and bounce back at 1.25x and faster.
 
 **Downloads**
 

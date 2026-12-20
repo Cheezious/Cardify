@@ -6,7 +6,7 @@ use lofty::prelude::*;
 use chrono::Datelike;
 use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, PlatformConfig};
 use std::sync::mpsc;
-use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink};
+use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::{fs, io::BufReader, path::{Path, PathBuf}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 
@@ -94,6 +94,16 @@ enum VideoAction { Import, Watch, Remove }
 // a playlist being dragged in the list on the left, kept apart from a dragged song's row number
 #[derive(Clone, Copy)]
 struct PlaylistDrag(usize);
+
+// the sink is asked for seconds it has played, which at a speed other than 1x are not the
+// song's own seconds: at 1.25x, 40 of the song's seconds are over after 32 of the sink's
+fn played_seconds(heard: f32, speed: f32) -> f32 {
+    heard / speed.max(0.01)
+}
+
+fn heard_seconds(played: f32, speed: f32) -> f32 {
+    played * speed
+}
 
 // one name moved to another place in a list, the rest keeping their order
 fn moved_name(names: &[String], from: usize, to: usize) -> Vec<String> {
@@ -647,6 +657,10 @@ struct App {
     suggest_nonce: u32,
     search: String,
     length: f32,
+    // how long the player itself thinks the song is; number keys aim inside this, so they can't overshoot
+    seek_len: f32,
+    // the last number-key jump: when, where to, and where we were
+    last_seek: Option<(Instant, f32, f32)>,
     playlists: BTreeMap<String, Vec<String>>,
     // the order you put the playlists in, saved on the card as playlist-order.txt
     playlist_order: Vec<String>,
@@ -738,7 +752,7 @@ impl App {
             // a remembered card starts as "missing", so it loads as soon as it's found
             missing: !card.as_os_str().is_empty(),
             _stream: stream, handle, sink: None, root: card, songs: vec![], covers: HashMap::new(),
-            art_picks: HashMap::new(), icons: HashMap::new(), playlist_icons: HashMap::new(), rename_text: String::new(), rename_for: String::new(), spotify_links: HashMap::new(), linked: None, spotify_text: String::new(), spotify_rx, spotify_tx, client_id, token, login_open: false, link_for: None, show_missing: false, liked: HashSet::new(), view: View::All, suggestions: vec![], suggest_sig: (0, 0, 0, 0, 0), suggest_nonce: 0, colours: load_colours(), show_colours: false, search: String::new(), length: 0.0, playlists: BTreeMap::new(), playlist_order: vec![], side_sel: None, side_rename: None, side_text: String::new(), new_name: String::new(), moves: HashMap::new(), move_text: String::new(), genres: HashMap::new(), genre_text: String::new(), album_artist: String::new(),
+            art_picks: HashMap::new(), icons: HashMap::new(), playlist_icons: HashMap::new(), rename_text: String::new(), rename_for: String::new(), spotify_links: HashMap::new(), linked: None, spotify_text: String::new(), spotify_rx, spotify_tx, client_id, token, login_open: false, link_for: None, show_missing: false, liked: HashSet::new(), view: View::All, suggestions: vec![], suggest_sig: (0, 0, 0, 0, 0), suggest_nonce: 0, colours: load_colours(), show_colours: false, search: String::new(), length: 0.0, seek_len: 0.0, last_seek: None, playlists: BTreeMap::new(), playlist_order: vec![], side_sel: None, side_rename: None, side_text: String::new(), new_name: String::new(), moves: HashMap::new(), move_text: String::new(), genres: HashMap::new(), genre_text: String::new(), album_artist: String::new(),
             theme: load_theme(), queue: vec![],
             now: None, shuffle: false, repeat: false, volume: 0.8, speed: 1.0, scan: None, scanned: false, media_hold: None, glow: None, controls_w: 0.0, right_w: 0.0, videos: HashMap::new(), clips: vec![], fixes: HashMap::new(), removing: None, untagged: None, video_tx, video_rx,
             status: "Insert your card, then open it.".into(),
@@ -989,6 +1003,16 @@ impl App {
             .map_or(0.0, |f| f.properties().duration().as_secs_f32());
         let source = fs::File::open(&self.songs[i].path).ok()
             .and_then(|f| Decoder::new(BufReader::new(f)).ok());
+        // the tag reader and the player can disagree about how long a song is (some MP3s especially);
+        // jumping by percent trusts the shorter one so it never lands past the real end
+        let heard_length = source.as_ref().and_then(|s| s.total_duration()).map_or(0.0, |d| d.as_secs_f32());
+        self.seek_len = match (self.length > 0.0, heard_length > 0.0) {
+            (true, true) => self.length.min(heard_length),
+            (false, true) => heard_length,
+            _ => self.length,
+        };
+        if self.length <= 0.0 { self.length = heard_length; }
+        self.last_seek = None;
         match (source, Sink::try_new(&self.handle)) {
             (Some(source), Ok(sink)) => {
                 sink.set_volume(self.volume);
@@ -1466,7 +1490,7 @@ impl App {
         }
         let (Some(i), Some(sink)) = (self.now, &self.sink) else { return };
         if sink.is_paused() || sink.empty() { return; }
-        let pos = sink.get_pos().as_secs_f32();
+        let pos = self.heard();
         let step = pos - self.last_pos;
         self.last_pos = pos;
         // bigger jumps are skips, not listening
@@ -2026,11 +2050,26 @@ impl App {
         };
     }
 
+    // rodio counts a sink's position in the seconds you hear, and at 1.25x a song's own
+    // second goes by in 0.8 of them, so everything is converted here: the app works in the
+    // song's own seconds, which is what the length, the bar and the number keys are in
+    fn heard(&self) -> f32 {
+        heard_seconds(self.sink.as_ref().map_or(0.0, |s| s.get_pos().as_secs_f32()), self.speed)
+    }
+
+    // jumps to a place in the song, in the song's own seconds
+    fn seek_heard(&self, seconds: f32) -> Result<(), rodio::source::SeekError> {
+        match &self.sink {
+            Some(sink) => sink.try_seek(Duration::from_secs_f32(played_seconds(seconds, self.speed))),
+            None => Ok(()),
+        }
+    }
+
     // jump backwards or forwards inside the current song
     fn skip(&mut self, seconds: f32) {
-        let Some(sink) = &self.sink else { return };
-        let to = (sink.get_pos().as_secs_f32() + seconds).clamp(0.0, self.length.max(0.0));
-        if sink.try_seek(Duration::from_secs_f32(to)).is_err() {
+        if self.sink.is_none() { return; }
+        let to = (self.heard() + seconds).clamp(0.0, self.length.max(0.0));
+        if self.seek_heard(to).is_err() {
             self.status = "This file type can't skip around.".into();
         }
     }
@@ -2369,10 +2408,15 @@ impl App {
 
     // like YouTube: 0 jumps to the start, 5 to the middle, 9 to 90% of the song
     fn seek_to(&mut self, fraction: f32) {
-        let Some(sink) = &self.sink else { return };
-        let to = self.length * fraction;
-        if sink.try_seek(Duration::from_secs_f32(to)).is_err() {
+        if self.sink.is_none() { return; }
+        let total = if self.seek_len > 0.0 { self.seek_len } else { self.length };
+        let from = self.heard();
+        // never aim at the very last second
+        let to = (total * fraction).min((total - 1.0).max(0.0));
+        if self.seek_heard(to).is_err() {
             self.status = "This file type can't skip around.".into();
+        } else {
+            self.last_seek = Some((Instant::now(), to, from));
         }
     }
 
@@ -2396,7 +2440,7 @@ impl App {
     // progress bar: drag or click it to jump around the song
     fn progress(&mut self, ui: &mut egui::Ui) {
         let time = |s: f32| format!("{}:{:02}", s as u32 / 60, s as u32 % 60);
-        let mut pos = self.sink.as_ref().map_or(0.0, |s| s.get_pos().as_secs_f32()).min(self.length);
+        let mut pos = self.heard().min(self.length);
         ui.horizontal(|ui| {
             ui.label(time(pos));
             ui.spacing_mut().slider_width = (ui.available_width() - 60.0).max(100.0);
@@ -2410,10 +2454,8 @@ impl App {
                 knob.changed() && self.scrub.is_none()
             };
             if jump {
-                if let Some(s) = &self.sink {
-                    if s.try_seek(Duration::from_secs_f32(pos)).is_err() {
-                        self.status = "This file type can't skip around.".into();
-                    }
+                if self.seek_heard(pos).is_err() {
+                    self.status = "This file type can't skip around.".into();
                 }
             }
             if !held {
@@ -2679,9 +2721,20 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         if self.sink.as_ref().is_some_and(|s| s.empty()) {
-            match self.now {
+            // a number-key jump that made the song end at once ran past the real end of the file
+            let overshot = self.last_seek.filter(|(when, to, _)| when.elapsed() < Duration::from_millis(1500) && self.length - to > 3.0);
+            match (self.now, overshot) {
+                // go back to where it was, and remember the song is shorter than it looked
+                (Some(i), Some((_, to, from))) => {
+                    self.last_seek = None;
+                    if self.play(i) {
+                        self.seek_len = to;
+                        if self.seek_heard(from).is_err() { self.status = "This file type can't skip around.".into(); }
+                        self.status = "Couldn't jump that far in this song, so it went back.".into();
+                    }
+                }
                 // a lone song repeats by itself; with more songs, Repeat decides
-                Some(i) if self.queue.len() <= 1 || self.repeat => { self.play(i); }
+                (Some(i), _) if self.queue.len() <= 1 || self.repeat => { self.play(i); }
                 _ if self.queue.len() <= 1 => self.sink = None,
                 _ => self.step(true),
             }
@@ -3317,6 +3370,22 @@ mod tests {
         };
         assert_eq!(colour("Favourite Tyler songs"), colour("Favourite Tyler songs"));
         assert_ne!(colour("Favourite Tyler songs"), colour("Gym"));
+    }
+
+    #[test]
+    fn a_number_key_jump_asks_the_sink_for_its_own_seconds() {
+        // 90% of a 2:46 song is 149.7 of its own seconds, which at 1.25x is 119.8 for the sink:
+        // asking for 149.7 made rodio jump to 187 and the song ended on the spot
+        let (song, speed) = (149.7_f32, 1.25_f32);
+        let asked = played_seconds(song, speed);
+        assert!((asked - 119.76).abs() < 0.01);
+        // and the position the sink reports comes back as the song's own seconds again
+        assert!((heard_seconds(asked, speed) - song).abs() < 0.01);
+        // at 1x, and slower, the two are the same or the other way round
+        assert!((played_seconds(song, 1.0) - song).abs() < 0.001);
+        assert!((played_seconds(song, 0.5) - 299.4).abs() < 0.01);
+        // a speed of 0 can't be asked for anything
+        assert!(played_seconds(song, 0.0).is_finite());
     }
 
     #[test]
