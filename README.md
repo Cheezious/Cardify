@@ -1,5 +1,5 @@
 [README.md](https://github.com/user-attachments/files/36617280/README.md)
-# Card Player
+# Cardify
 
 Install steps for [Mac](#install-on-a-mac) and [Windows](#install-on-windows) are below.
 
@@ -61,13 +61,13 @@ cd Music-Card-Player-Vibe-Coded-app
 bash make-app.sh
 ```
 
-The first build downloads and compiles everything, so it takes a few minutes. When it finishes you'll have **Card Player.app** in that folder. Open the folder in Finder with:
+The first build downloads and compiles everything, so it takes a few minutes. When it finishes you'll have **Cardify.app** in that folder. Open the folder in Finder with:
 
 ```bash
 open .
 ```
 
-Drag **Card Player.app** into your **Applications** folder.
+Drag **Cardify.app** into your **Applications** folder.
 
 ### 5. Open it the first time
 
@@ -122,7 +122,7 @@ Close PowerShell, open it again, and check:
 ffmpeg -version
 ```
 
-No `winget`? Download **ffmpeg-release-essentials.zip** from https://www.gyan.dev/ffmpeg/builds/, open the zip, and copy `ffmpeg.exe` from its `bin` folder into the same folder as `card-player.exe` (step 5). The app looks there first.
+No `winget`? Download **ffmpeg-release-essentials.zip** from https://www.gyan.dev/ffmpeg/builds/, open the zip, and copy `ffmpeg.exe` from its `bin` folder into the same folder as `cardify.exe` (step 5). The app looks there first.
 
 ### 4. Get the code and build the app
 
@@ -140,16 +140,16 @@ The first build downloads and compiles everything, so it takes a few minutes.
 
 ### 5. Run it
 
-Your app is the file `target\release\card-player.exe`. Open its folder with:
+Your app is the file `target\release\cardify.exe`. Open its folder with:
 
 ```powershell
 explorer target\release
 ```
 
-Double-click **card-player.exe** to start it. To keep it handy:
+Double-click **cardify.exe** to start it. To keep it handy:
 
-- Copy `card-player.exe` (and `ffmpeg.exe`, if you used the zip) into a folder such as `C:\Card Player`.
-- Right-click `card-player.exe`, choose **Show more options, Send to, Desktop (create shortcut)**.
+- Copy `cardify.exe` (and `ffmpeg.exe`, if you used the zip) into a folder such as `C:\Cardify`.
+- Right-click `cardify.exe`, choose **Show more options, Send to, Desktop (create shortcut)**.
 
 Then click **Open music card** and pick your card's drive (for example `D:\`) or any music folder.
 
