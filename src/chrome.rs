@@ -7,12 +7,12 @@ pub enum Page { Home, ForYou, Visualizer, Liked, Recent, Albums, Artists, Videos
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Action {
     OpenCard, Refresh, Appearance, NewPlaylist, PlayPause, Stop, Next, Previous, Forward, Back, Shuffle, Repeat,
-    VolumeUp, VolumeDown, Go(Page), About, Quit, Minimize, Zoom, Fullscreen,
+    VolumeUp, VolumeDown, Go(Page), About, Quit, Minimize, Zoom, Fullscreen, Mini,
 }
 
 fn command_key() -> &'static str { if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" } }
 
-pub fn menu_bar(ui: &mut egui::Ui, shuffle: bool, repeat: bool) -> Option<Action> {
+pub fn menu_bar(ui: &mut egui::Ui, shuffle: bool, repeat: bool, compact: bool) -> Option<Action> {
     let mut chosen = None;
     let key = command_key();
     let mut item = |ui: &mut egui::Ui, text: &str, shortcut: &str, action: Action| {
@@ -21,16 +21,14 @@ pub fn menu_bar(ui: &mut egui::Ui, shuffle: bool, repeat: bool) -> Option<Action
             ui.close_menu();
         }
     };
-    ui.horizontal(|ui| {
-        ui::quiet_buttons(ui);
-        ui.spacing_mut().button_padding = Vec2::new(9.0, 5.0);
+    let mut menus = |ui: &mut egui::Ui| {
         ui.menu_button("File", |ui| {
             ui.set_min_width(220.0);
             item(ui, "Open Music Card...", &format!("{key}+O"), Action::OpenCard);
             item(ui, "Refresh Card", &format!("{key}+R"), Action::Refresh);
             item(ui, "New Playlist", &format!("{key}+N"), Action::NewPlaylist);
             ui.separator();
-            item(ui, "Appearance...", &format!("{key}+,"), Action::Appearance);
+            item(ui, "Settings...", &format!("{key}+,"), Action::Appearance);
             ui.separator();
             item(ui, "Quit", &format!("{key}+Q"), Action::Quit);
         });
@@ -61,6 +59,7 @@ pub fn menu_bar(ui: &mut egui::Ui, shuffle: bool, repeat: bool) -> Option<Action
             item(ui, "Artists", &format!("{key}+7"), Action::Go(Page::Artists));
             item(ui, "Music Videos", &format!("{key}+8"), Action::Go(Page::Videos));
             ui.separator();
+            item(ui, "Mini Player", &format!("{key}+Shift+M"), Action::Mini);
             item(ui, "Full Screen", "F11", Action::Fullscreen);
         });
         ui.menu_button("Window", |ui| {
@@ -72,6 +71,12 @@ pub fn menu_bar(ui: &mut egui::Ui, shuffle: bool, repeat: bool) -> Option<Action
             ui.set_min_width(200.0);
             item(ui, "About Cardify", "", Action::About);
         });
+    };
+    let tall = ui.available_height().max(32.0);
+    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), tall), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui::quiet_buttons(ui);
+        ui.spacing_mut().button_padding = Vec2::new(9.0, 5.0);
+        if compact { ui.menu_button("Menu", |ui| menus(ui)); } else { menus(ui); }
     });
     chosen
 }
@@ -86,6 +91,7 @@ pub fn shortcuts(ctx: &egui::Context) -> Option<Action> {
         (c, egui::Key::Num4, Action::Go(Page::Liked)), (c, egui::Key::Num5, Action::Go(Page::Recent)), (c, egui::Key::Num6, Action::Go(Page::Albums)),
         (c, egui::Key::Num7, Action::Go(Page::Artists)), (c, egui::Key::Num8, Action::Go(Page::Videos)),
         (egui::Modifiers::NONE, egui::Key::F11, Action::Fullscreen),
+        (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::M, Action::Mini),
     ];
     keys.into_iter().find(|(m, k, _)| ctx.input_mut(|i| i.consume_key(*m, *k))).map(|(_, _, a)| a)
 }
@@ -162,7 +168,7 @@ pub fn resize_edges(ctx: &egui::Context) {
 }
 
 pub fn about(ctx: &egui::Context, open: &mut bool) {
-    egui::Window::new("About Cardify").open(open).resizable(false).collapsible(false).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
+    crate::ui::dialog(ctx, "About Cardify", open, 360.0, |ui| {
         ui.vertical_centered(|ui| {
             let mark = ui::brand_mark(ctx);
             ui.add(egui::Image::new(egui::load::SizedTexture::new(mark.id(), Vec2::new(92.0, 80.0))));
@@ -185,13 +191,13 @@ mod native {
 
     static EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-    const ITEMS: [(&str, Action); 21] = [
+    const ITEMS: [(&str, Action); 22] = [
         ("open", Action::OpenCard), ("refresh", Action::Refresh), ("new-playlist", Action::NewPlaylist), ("appearance", Action::Appearance),
         ("play", Action::PlayPause), ("stop", Action::Stop), ("next", Action::Next), ("previous", Action::Previous),
         ("forward", Action::Forward), ("back", Action::Back), ("shuffle", Action::Shuffle), ("repeat", Action::Repeat),
         ("home", Action::Go(Page::Home)), ("for-you", Action::Go(Page::ForYou)), ("visualizer", Action::Go(Page::Visualizer)),
         ("liked", Action::Go(Page::Liked)), ("recent", Action::Go(Page::Recent)), ("albums", Action::Go(Page::Albums)),
-        ("artists", Action::Go(Page::Artists)), ("videos", Action::Go(Page::Videos)), ("volume-up", Action::VolumeUp),
+        ("artists", Action::Go(Page::Artists)), ("videos", Action::Go(Page::Videos)), ("volume-up", Action::VolumeUp), ("mini", Action::Mini),
     ];
 
     fn entry(id: &str, text: &str, key: Option<(Modifiers, Code)>) -> MenuItem {
@@ -211,7 +217,7 @@ mod native {
         let built = (|| -> muda::Result<()> {
             app.append_items(&[
                 &PredefinedMenuItem::about(Some("About Cardify"), None), &PredefinedMenuItem::separator(),
-                &entry("appearance", "Appearance...", Some((cmd, Code::Comma))), &PredefinedMenuItem::separator(),
+                &entry("appearance", "Settings...", Some((cmd, Code::Comma))), &PredefinedMenuItem::separator(),
                 &PredefinedMenuItem::services(None), &PredefinedMenuItem::separator(), &PredefinedMenuItem::hide(None),
                 &PredefinedMenuItem::hide_others(None), &PredefinedMenuItem::show_all(None), &PredefinedMenuItem::separator(),
                 &PredefinedMenuItem::quit(Some("Quit Cardify")),
@@ -238,7 +244,7 @@ mod native {
                 &entry("visualizer", "Visualizer", Some((cmd, Code::Digit3))), &entry("liked", "Liked Songs", Some((cmd, Code::Digit4))),
                 &entry("recent", "Recently Played", Some((cmd, Code::Digit5))), &entry("albums", "Albums", Some((cmd, Code::Digit6))),
                 &entry("artists", "Artists", Some((cmd, Code::Digit7))), &entry("videos", "Music Videos", Some((cmd, Code::Digit8))),
-                &PredefinedMenuItem::separator(), &PredefinedMenuItem::fullscreen(None),
+                &PredefinedMenuItem::separator(), &entry("mini", "Mini Player", Some((cmd | Modifiers::SHIFT, Code::KeyM))), &PredefinedMenuItem::fullscreen(None),
             ])?;
             window.append_items(&[&PredefinedMenuItem::minimize(None), &PredefinedMenuItem::maximize(None)])?;
             help.append_items(&[&entry("about-cardify", "About Cardify", None)])?;

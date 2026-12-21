@@ -1,4 +1,5 @@
 // Plays a music video inside the app. ffmpeg does the decoding: one copy sends pictures, one sends sound.
+use crate::ui::{self, Icon};
 use eframe::egui;
 use rodio::{OutputStreamHandle, Sink, Source};
 use std::io::Read;
@@ -26,6 +27,13 @@ fn places() -> Vec<PathBuf> {
 fn program(name: &str) -> PathBuf {
     let file = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
     places().into_iter().map(|dir| dir.join(&file)).find(|p| p.is_file()).unwrap_or_else(|| file.into())
+}
+
+pub fn ffmpeg_found() -> Option<PathBuf> {
+    let path = program("ffmpeg");
+    if path.is_file() { return Some(path); }
+    let ok = command("ffmpeg").arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+    ok.then_some(path)
 }
 
 fn command(name: &str) -> Command {
@@ -175,22 +183,30 @@ pub struct Player {
     info: Probe,
     size: (usize, usize),
     fps: f32,
+    sound_only: bool,
 }
 
 impl Player {
     pub fn new(path: PathBuf, handle: OutputStreamHandle, start: f32, speed: f32) -> Option<Self> {
         let info = probe(&path);
-        Self::open(path, handle, start, speed, info)
+        Self::open(path, handle, start, speed, info, false)
     }
 
-    fn open(path: PathBuf, handle: OutputStreamHandle, start: f32, speed: f32, info: Probe) -> Option<Self> {
+    fn open(path: PathBuf, handle: OutputStreamHandle, start: f32, speed: f32, info: Probe, sound_only: bool) -> Option<Self> {
         let size = frame_size(&info);
         let fps = if info.fps > 1.0 { info.fps.min(MAX_FPS) } else { FALLBACK_FPS };
         let filter = format!("setpts=PTS/{speed},fps={fps},scale={}:{}:flags=bicubic,setsar=1", size.0, size.1);
-        let mut picture = run(&path, start, &["-an", "-sn", "-dn", "-vf", &filter, "-f", "rawvideo", "-pix_fmt", "rgb24"])?;
-        let frames = pieces(&mut picture, size.0 * size.1 * 3, 6);
+        let mut children = Vec::new();
+        let frames = if sound_only && info.sound {
+            sync_channel(1).1
+        } else {
+            let mut picture = run(&path, start, &["-an", "-sn", "-dn", "-vf", &filter, "-f", "rawvideo", "-pix_fmt", "rgb24"])?;
+            let frames = pieces(&mut picture, size.0 * size.1 * 3, 6);
+            children.push(picture);
+            frames
+        };
+        let sound_only = sound_only && info.sound;
         let sink = Sink::try_new(&handle).ok()?;
-        let mut children = vec![picture];
         if info.sound {
             let tempo = format!("atempo={speed}");
             if let Some(mut audio) = run(&path, start, &["-vn", "-sn", "-dn", "-af", &tempo, "-ac", "2", "-ar", "44100", "-f", "s16le"]) {
@@ -198,15 +214,26 @@ impl Player {
                 children.push(audio);
             }
         }
-        Some(Self { length: info.length, dragged: None, path, handle, children, frames, sink, texture: None, start, shown: 0, clock: 0.0, ended: false, speed, info, size, fps })
+        Some(Self { length: info.length, dragged: None, path, handle, children, frames, sink, texture: None, start, shown: 0, clock: 0.0, ended: false, speed, info, size, fps, sound_only })
     }
 
     pub fn toggle(&self) {
         if self.sink.is_paused() { self.sink.play() } else { self.sink.pause() }
     }
 
-    // draws the video window; returns false once it has been closed
-    pub fn show(&mut self, ctx: &egui::Context, volume: f32) -> bool {
+    pub fn size(&self) -> (f32, f32) { (self.size.0 as f32, self.size.1 as f32) }
+
+    pub fn sound_only(&mut self) {
+        if self.sound_only || !self.info.sound { return; }
+        if let Some(new) = Player::open(self.path.clone(), self.handle.clone(), self.here(), self.speed, self.info, true) { *self = new; }
+    }
+
+    fn here(&self) -> f32 {
+        let at = self.start + self.clock * self.speed;
+        if self.length > 0.0 { at.min(self.length) } else { at }
+    }
+
+    pub fn tick(&mut self, ctx: &egui::Context, volume: f32) {
         self.sink.set_volume(volume);
         let paused = self.sink.is_paused();
         if !self.sink.empty() {
@@ -216,7 +243,7 @@ impl Player {
         }
         let time = self.clock;
         let mut newest = None;
-        while self.shown <= (time * self.fps) as usize {
+        while !self.sound_only && self.shown <= (time * self.fps) as usize {
             match self.frames.try_recv() {
                 Ok(frame) => { newest = Some(frame); self.shown += 1; }
                 Err(TryRecvError::Disconnected) => { self.ended = true; break; }
@@ -230,66 +257,111 @@ impl Player {
                 None => self.texture = Some(ctx.load_texture("video", image, Default::default())),
             }
         }
-        let (mut open, mut jump, mut faster) = (true, None, None);
-        // time inside the original video; at other speeds this runs faster or slower than the clock
-        let here = if self.length > 0.0 { (self.start + time * self.speed).min(self.length) } else { self.start + time * self.speed };
-        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
-        let tallest = (ctx.screen_rect().height() * 0.7).max(180.0);
-        let opening = (w.min(tallest * w / h)).clamp(320.0, 960.0);
-        egui::Window::new("Music video").open(&mut open).default_width(opening).show(ctx, |ui| {
-            let fit = (ui.available_width().clamp(240.0, 1600.0) / w).min(tallest / h);
-            let area = egui::vec2(w * fit, h * fit);
-            match &self.texture {
-                Some(t) => { ui.image(egui::load::SizedTexture::new(t.id(), area)); }
-                None => {
-                    ui.allocate_ui(area, |ui| {
-                        ui.centered_and_justified(|ui| {
-                            if self.ended { ui.label("Couldn't play this video. Is ffmpeg installed?"); } else { ui.spinner(); }
-                        });
-                    });
-                }
+        ctx.request_repaint_after(Duration::from_millis(15));
+    }
+
+    pub fn view(&mut self, ui: &mut egui::Ui, place: Place, full: bool) -> Option<Ask> {
+        let (mut ask, mut jump, mut faster) = (None, None, None);
+        let paused = self.sink.is_paused();
+        let here = self.here();
+        let whole = ui.available_rect_before_wrap();
+        let small = place == Place::Pip;
+        let bar_h = if small { 0.0 } else { 54.0 };
+        let screen = egui::Rect::from_min_max(whole.min, egui::pos2(whole.max.x, whole.max.y - bar_h));
+        let hit = ui.allocate_rect(screen, egui::Sense::click());
+        let round = if full || place != Place::Inline { 0.0 } else { 12.0 };
+        ui.painter().rect_filled(screen, round, egui::Color32::BLACK);
+        let (w, h) = self.size();
+        let k = (screen.width() / w).min(screen.height() / h);
+        let area = egui::Rect::from_center_size(screen.center(), egui::vec2(w * k, h * k));
+        let mut flip = false;
+        if self.sound_only {
+            let mark = egui::Rect::from_center_size(screen.center() - egui::vec2(0.0, 18.0), egui::vec2(44.0, 44.0));
+            ui::paint(ui.painter(), mark, Icon::Volume, egui::Color32::from_gray(170));
+            ui.painter().text(screen.center() + egui::vec2(0.0, 22.0), egui::Align2::CENTER_CENTER, "Playing the sound only", ui::strong(15.0), egui::Color32::from_gray(200));
+        } else { match &self.texture {
+            Some(t) => { ui.painter().image(t.id(), area, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE); }
+            None if self.ended => { ui.painter().text(screen.center(), egui::Align2::CENTER_CENTER, "Couldn't play this video. Is ffmpeg there? See Settings, Music videos.", egui::FontId::proportional(14.0), egui::Color32::GRAY); }
+            None => { ui.put(egui::Rect::from_center_size(screen.center(), egui::vec2(28.0, 28.0)), egui::Spinner::new()); }
+        } }
+        if hit.double_clicked() && !small { ask = Some(Ask::Full); } else if hit.clicked() { self.toggle(); }
+        let clock = |s: f32| format!("{}:{:02}", s as u32 / 60, s as u32 % 60);
+        let row = |ui: &mut egui::Ui, jump: &mut Option<f32>| {
+            if ui::icon_button(ui, Icon::Back, 32.0, false).on_hover_text("Back 5 seconds").clicked() { *jump = Some((here - 5.0).max(0.0)); }
+            if ui::icon_button(ui, if paused { Icon::Play } else { Icon::Pause }, 34.0, false).on_hover_text(if paused { "Play" } else { "Pause" }).clicked() { self.toggle(); }
+            if ui::icon_button(ui, Icon::Forward, 32.0, false).on_hover_text("Forward 5 seconds").clicked() {
+                *jump = Some(if self.length > 0.0 { (here + 5.0).min((self.length - 1.0).max(0.0)) } else { here + 5.0 });
             }
-            let now = here;
-            let clock = |s: f32| format!("{}:{:02}", s as u32 / 60, s as u32 % 60);
-            // progress bar: the video jumps once you let go
-            if self.length > 0.0 {
-                let mut pos = self.dragged.unwrap_or(now);
-                ui.horizontal(|ui| {
-                    ui.label(clock(pos));
-                    ui.spacing_mut().slider_width = (ui.available_width() - 60.0).max(100.0);
-                    let bar = ui.add(egui::Slider::new(&mut pos, 0.0..=self.length).show_value(false).trailing_fill(true));
-                    if bar.is_pointer_button_down_on() {
-                        self.dragged = Some(pos);
-                    } else if self.dragged.take().is_some() || bar.changed() {
-                        jump = Some(pos.min((self.length - 1.0).max(0.0)));
-                    }
-                    ui.label(clock(self.length));
+        };
+        if small {
+            if ui.rect_contains_pointer(screen) {
+                let strip = egui::Rect::from_min_max(egui::pos2(screen.min.x, screen.max.y - 44.0), screen.max);
+                ui.painter().rect_filled(strip, 0.0, egui::Color32::from_black_alpha(150));
+                let mut child = ui.child_ui(strip.shrink2(egui::vec2(8.0, 4.0)), egui::Layout::left_to_right(egui::Align::Center));
+                row(&mut child, &mut jump);
+                child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui::icon_button(ui, Icon::Close, 30.0, false).on_hover_text("Stop the video").clicked() { ask = Some(Ask::Close); }
+                    if ui::icon_button(ui, Icon::Shrink, 30.0, false).on_hover_text("Back into Cardify").clicked() { ask = Some(Ask::Inline); }
                 });
             }
-            ui.horizontal(|ui| {
-                if ui.button("⏪ 5s").clicked() { jump = Some((now - 5.0).max(0.0)); }
-                if ui.button(if paused { "▶ Play" } else { "⏸ Pause" }).clicked() { self.toggle(); }
-                if ui.button("5s ⏩").clicked() {
-                    jump = Some(if self.length > 0.0 { (now + 5.0).min((self.length - 1.0).max(0.0)) } else { now + 5.0 });
+        } else {
+            let strip = egui::Rect::from_min_max(egui::pos2(whole.min.x, screen.max.y), whole.max).shrink2(egui::vec2(6.0, 8.0));
+            ui.allocate_rect(egui::Rect::from_min_max(egui::pos2(whole.min.x, screen.max.y), whole.max), egui::Sense::hover());
+            let mut bar = ui.child_ui(strip, egui::Layout::left_to_right(egui::Align::Center));
+            bar.spacing_mut().item_spacing.x = 8.0;
+            row(&mut bar, &mut jump);
+            if self.length > 0.0 {
+                let mut pos = self.dragged.unwrap_or(here);
+                bar.add_sized([44.0, 20.0], egui::Label::new(clock(pos)));
+                let room = (bar.available_width() - 44.0 - 66.0 - 5.0 * 40.0).max(80.0);
+                bar.scope(|ui| {
+                    ui::slim_slider(ui, 4.0);
+                    ui.spacing_mut().slider_width = room;
+                    let line = ui.add(egui::Slider::new(&mut pos, 0.0..=self.length).show_value(false).trailing_fill(true));
+                    if line.is_pointer_button_down_on() {
+                        self.dragged = Some(pos);
+                    } else if self.dragged.take().is_some() || line.changed() {
+                        jump = Some(pos.min((self.length - 1.0).max(0.0)));
+                    }
+                });
+                bar.add_sized([44.0, 20.0], egui::Label::new(clock(self.length)));
+            }
+            bar.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui::icon_button(ui, Icon::Close, 32.0, false).on_hover_text("Stop the video").clicked() { ask = Some(Ask::Close); }
+                let (icon, tip) = if full { (Icon::Shrink, "Leave full screen (Esc)") } else { (Icon::Expand, "Full screen (double-click the video)") };
+                if ui::icon_button(ui, icon, 32.0, full).on_hover_text(tip).clicked() { ask = Some(Ask::Full); }
+                if place == Place::Window {
+                    if ui::icon_button(ui, Icon::Shrink, 32.0, false).on_hover_text("Back into Cardify").clicked() { ask = Some(Ask::Inline); }
+                } else if ui::icon_button(ui, Icon::PopOut, 32.0, false).on_hover_text("Open in its own window").clicked() { ask = Some(Ask::Window); }
+                if ui::icon_button(ui, Icon::Pip, 32.0, false).on_hover_text("Picture in picture: a small window that stays on top").clicked() { ask = Some(Ask::Pip); }
+                if self.info.sound {
+                    let tip = if self.sound_only { "Show the picture again" } else { "Sound only: play just the song, without the picture" };
+                    if ui::icon_button(ui, Icon::Volume, 32.0, self.sound_only).on_hover_text(tip).clicked() { flip = true; }
                 }
-                egui::ComboBox::from_id_source("video_speed").selected_text(format!("{}x", self.speed)).show_ui(ui, |ui| {
+                ui.add_space(4.0);
+                egui::ComboBox::from_id_source(("video_speed", place as u8)).width(52.0).selected_text(format!("{}x", self.speed)).show_ui(ui, |ui| {
                     for speed in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0] {
                         if ui.selectable_label(self.speed == speed, format!("{speed}x")).clicked() { faster = Some(speed); }
                     }
                 });
             });
-        });
-        if jump.is_some() || faster.is_some() {
+        }
+        if jump.is_some() || faster.is_some() || flip {
             let to = jump.unwrap_or(here);
-            if let Some(new) = Player::open(self.path.clone(), self.handle.clone(), to, faster.unwrap_or(self.speed), self.info) {
+            if let Some(new) = Player::open(self.path.clone(), self.handle.clone(), to, faster.unwrap_or(self.speed), self.info, self.sound_only != flip) {
                 if paused { new.sink.pause(); }
                 *self = new;
             }
         }
-        ctx.request_repaint_after(Duration::from_millis(15));
-        open
+        ask
     }
 }
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Place { Inline, Window, Pip }
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Ask { Inline, Window, Pip, Full, Close }
 
 impl Drop for Player {
     fn drop(&mut self) {

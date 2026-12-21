@@ -14,6 +14,7 @@ image = { version = "0.24", default-features = false, features = ["jpeg", "png"]
 lofty = "0.21"
 # reading a Spotify playlist's public page and downloading its cover
 ureq = { version = "2.12", default-features = false, features = ["tls", "gzip"] }
+unicode-normalization = "0.1"
 
 [package.metadata.packager]
 product-name = "Cardify"

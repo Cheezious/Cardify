@@ -28,6 +28,18 @@ pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert("inter".into(), egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-Regular.ttf")));
     fonts.font_data.insert("inter-semibold".into(), egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-SemiBold.ttf")));
+    let mut world = Vec::new();
+    for (n, path) in world_fonts().into_iter().enumerate() {
+        let Ok(bytes) = std::fs::read(&path) else { continue };
+        let name = format!("system-{n}");
+        let mut data = egui::FontData::from_owned(bytes);
+        data.index = 0;
+        fonts.font_data.insert(name.clone(), data);
+        world.push(name);
+    }
+    for family in [FontFamily::Proportional, FontFamily::Monospace] {
+        if let Some(list) = fonts.families.get_mut(&family) { list.extend(world.iter().cloned()); }
+    }
     let fallback: Vec<String> = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) { family.insert(0, "inter".into()); }
     let mut semibold = vec!["inter-semibold".to_string()];
@@ -39,7 +51,33 @@ pub fn install_fonts(ctx: &egui::Context) {
     style.text_styles.insert(egui::TextStyle::Body, FontId::proportional(14.0));
     style.text_styles.insert(egui::TextStyle::Button, FontId::proportional(14.0));
     style.text_styles.insert(egui::TextStyle::Small, FontId::proportional(11.5));
+    style.spacing.scroll = egui::style::ScrollStyle::floating();
     ctx.set_style(style);
+}
+
+fn world_fonts() -> Vec<std::path::PathBuf> {
+    let groups: &[&[&str]] = if cfg!(target_os = "macos") {
+        &[&["/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/Library/Fonts/Arial Unicode.ttf",
+            "/System/Library/Fonts/AppleSDGothicNeo.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc"]]
+    } else if cfg!(windows) {
+        &[
+            &["C:\\Windows\\Fonts\\malgun.ttf"],
+            &["C:\\Windows\\Fonts\\YuGothR.ttc", "C:\\Windows\\Fonts\\meiryo.ttc", "C:\\Windows\\Fonts\\msgothic.ttc"],
+            &["C:\\Windows\\Fonts\\msyh.ttc", "C:\\Windows\\Fonts\\simsun.ttc"],
+            &["C:\\Windows\\Fonts\\seguisym.ttf"],
+            &["C:\\Windows\\Fonts\\arial.ttf"],
+        ]
+    } else {
+        &[
+            &["/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+              "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/opentype/noto-cjk/NotoSansCJK-Regular.ttc",
+              "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf", "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+              "/usr/share/fonts/wenquanyi/wqy-zenhei/wqy-zenhei.ttc"],
+            &["/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+              "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf"],
+        ]
+    };
+    groups.iter().filter_map(|group| group.iter().map(std::path::PathBuf::from).find(|p| p.is_file())).collect()
 }
 
 pub fn strong(size: f32) -> FontId {
@@ -87,11 +125,16 @@ pub fn studio() -> egui::Visuals {
 }
 
 pub fn brand_mark(ctx: &egui::Context) -> egui::TextureHandle {
-    let id = egui::Id::new("cardify_mark");
+    brand_mark_for(ctx, ctx.style().visuals.dark_mode)
+}
+
+pub fn brand_mark_for(ctx: &egui::Context, dark: bool) -> egui::TextureHandle {
+    let id = egui::Id::new(("cardify_mark", dark));
     if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return texture;
     }
-    let picture = match image::load_from_memory(include_bytes!("../assets/icon/cardify-mark.png")) {
+    let bytes: &[u8] = if dark { include_bytes!("../assets/icon/cardify-mark.png") } else { include_bytes!("../assets/icon/cardify-mark-light.png") };
+    let picture = match image::load_from_memory(bytes) {
         Ok(p) => {
             let p = p.into_rgba8();
             egui::ColorImage::from_rgba_unmultiplied([p.width() as usize, p.height() as usize], p.as_raw())
@@ -109,6 +152,7 @@ pub fn studio_spacing(style: &mut egui::Style) {
     style.spacing.interact_size.y = 28.0;
     style.spacing.menu_margin = egui::Margin::same(8.0);
     style.spacing.window_margin = egui::Margin::same(14.0);
+    style.spacing.scroll = egui::style::ScrollStyle::floating();
 }
 
 pub struct Palette { pub ground: Color32, pub surface: Color32, pub field: Color32, pub raised: Color32, pub accent: Color32, pub hero: [Color32; 3] }
@@ -173,7 +217,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { backdrop: Backdrop::Theme, glass: 0.55, carousel: false, visualizer: 4, accent: None, blur: 7.0, dim: 0.35, desktop_frame: false, grey: false }
+        Prefs { backdrop: Backdrop::Theme, glass: 0.55, carousel: true, visualizer: 4, accent: None, blur: 7.0, dim: 0.22, desktop_frame: false, grey: false }
     }
 }
 
@@ -245,9 +289,10 @@ fn painted(base: Color32, blobs: &[(Color32, f32, f32, f32)]) -> egui::ColorImag
 
 pub fn theme_backdrop(theme: &str) -> Option<egui::ColorImage> {
     match theme {
-        "Studio" => Some(painted(Color32::from_rgb(6, 5, 10), &[
-            (Color32::from_rgb(70, 34, 140), 0.12, 0.05, 0.55), (Color32::from_rgb(40, 18, 82), 0.55, 0.5, 0.5),
-            (Color32::from_rgb(18, 140, 92), 0.95, 0.95, 0.5), (Color32::from_rgb(30, 92, 84), 0.7, 0.15, 0.35),
+        "Studio" => Some(painted(Color32::from_rgb(8, 6, 16), &[
+            (Color32::from_rgb(112, 56, 222), 0.1, 0.02, 0.55), (Color32::from_rgb(58, 26, 128), 0.5, 0.55, 0.5),
+            (Color32::from_rgb(22, 196, 124), 0.96, 0.96, 0.55), (Color32::from_rgb(34, 140, 132), 0.72, 0.12, 0.38),
+            (Color32::from_rgb(150, 60, 200), 0.3, 0.95, 0.35),
         ])),
         "Aurora" => Some(painted(Color32::from_rgb(14, 7, 28), &[
             (Color32::from_rgb(200, 40, 140), 0.45, 0.12, 0.42), (Color32::from_rgb(112, 52, 206), 0.9, 0.3, 0.5),
@@ -263,6 +308,14 @@ pub fn theme_backdrop(theme: &str) -> Option<egui::ColorImage> {
         ])),
         _ => None,
     }
+}
+
+pub fn visuals_backdrop(v: &egui::Visuals) -> egui::ColorImage {
+    let base = v.panel_fill;
+    let a = v.selection.bg_fill;
+    let b = v.hyperlink_color;
+    let soft = |c: Color32, k: f32| Color32::from_rgb((c.r() as f32 * k) as u8, (c.g() as f32 * k) as u8, (c.b() as f32 * k) as u8);
+    painted(base, &[(soft(a, 0.9), 0.1, 0.02, 0.55), (soft(b, 0.8), 0.95, 0.95, 0.55), (soft(a, 0.6), 0.78, 0.12, 0.38), (soft(b, 0.5), 0.3, 0.9, 0.4)])
 }
 
 pub fn solid([r, g, b]: [u8; 3]) -> egui::ColorImage {
@@ -310,7 +363,8 @@ pub fn paint_backdrop(ctx: &egui::Context, key: &str, make: impl FnOnce() -> Opt
     let uv = Rect::from_min_max(Pos2::new(0.5 - u, 0.5 - v), Pos2::new(0.5 + u, 0.5 + v));
     let painter = ctx.layer_painter(egui::LayerId::background());
     painter.image(texture.id(), screen, uv, Color32::WHITE);
-    painter.rect_filled(screen, 0.0, Color32::from_black_alpha((shade * 255.0) as u8));
+    let veil = if ctx.style().visuals.dark_mode { Color32::from_black_alpha((shade * 255.0) as u8) } else { Color32::from_white_alpha(((shade + 0.45).min(0.9) * 255.0) as u8) };
+    painter.rect_filled(screen, 0.0, veil);
     true
 }
 
@@ -325,10 +379,11 @@ pub fn panel(ctx: &egui::Context, inner: f32) -> egui::Frame {
     match glass {
         Some(alpha) => {
             let f = v.window_fill;
+            let frost = |c: u8| c.saturating_add(((255 - c) as f32 * 0.09) as u8);
             frame
-                .fill(Color32::from_rgba_unmultiplied(f.r(), f.g(), f.b(), (alpha * 255.0) as u8))
-                .stroke(Stroke::new(1.0_f32, Color32::from_white_alpha(if v.dark_mode { 30 } else { 90 })))
-                .shadow(egui::epaint::Shadow { offset: Vec2::new(0.0, 10.0), blur: 30.0, spread: 0.0, color: Color32::from_black_alpha(70) })
+                .fill(Color32::from_rgba_unmultiplied(frost(f.r()), frost(f.g()), frost(f.b()), (alpha * 0.92 * 255.0) as u8))
+                .stroke(Stroke::new(1.0_f32, if v.dark_mode { Color32::from_white_alpha(26) } else { Color32::from_black_alpha(22) }))
+                .shadow(egui::epaint::Shadow { offset: Vec2::new(0.0, 14.0), blur: 40.0, spread: 0.0, color: Color32::from_black_alpha(if v.dark_mode { 90 } else { 28 }) })
         }
         None => frame.fill(v.window_fill).stroke(Stroke::new(1.0_f32, v.widgets.noninteractive.bg_stroke.color)),
     }
@@ -342,27 +397,46 @@ pub fn glass_panel<R>(ui: &mut Ui, ctx: &egui::Context, inner: f32, add: impl Fn
 
 fn sheen(ui: &Ui, rect: Rect) {
     if ui.ctx().data(|d| d.get_temp::<Option<f32>>(egui::Id::new("cardify_glass"))).flatten().is_none() { return; }
-    let top = rect.shrink2(Vec2::new(18.0, 0.0));
-    let y = rect.top() + 1.0;
-    let mut mesh = egui::Mesh::default();
-    let clear = Color32::TRANSPARENT;
-    let bright = Color32::from_white_alpha(46);
-    for (x, c) in [(top.left(), clear), (top.center().x, bright), (top.right(), clear)] {
-        mesh.colored_vertex(Pos2::new(x, y), c);
-        mesh.colored_vertex(Pos2::new(x, y + 1.0), c);
+    let dark = ui.visuals().dark_mode;
+    let steps = 14;
+    let reach = 84.0_f32.min(rect.height() * 0.6);
+    for step in 0..steps {
+        let y0 = rect.top() - 1.0 + reach * step as f32 / steps as f32;
+        let y1 = rect.top() - 1.0 + reach * (step + 1) as f32 / steps as f32;
+        let fade = 1.0 - step as f32 / steps as f32;
+        let band = Rect::from_min_max(Pos2::new(rect.left() - 2.0, y0), Pos2::new(rect.right() + 2.0, y1));
+        let a = ((if dark { 120.0 } else { 220.0 }) * fade * fade) as u8;
+        ui.painter().with_clip_rect(band.intersect(ui.clip_rect())).rect_stroke(rect, 18.0, Stroke::new(1.2_f32, Color32::from_white_alpha(a)));
     }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(1, 2, 3);
-    mesh.add_triangle(2, 3, 4);
-    mesh.add_triangle(3, 4, 5);
-    ui.painter().add(Shape::mesh(mesh));
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Icon {
     Home, Sparkle, Heart, HeartFill, Clock, Disc, Stack, Chart, Person, Film, Folder, Gift, Plus, Play, Pause, Prev, Next,
-    Back, Forward, Stop, Shuffle, Repeat, Volume, Search, Gear, Refresh, Card, Warn, Check, Close, Link,
-    ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Grip, Wave,
+    Back, Forward, Stop, Shuffle, Repeat, Volume, Search, Gear, Refresh, Card, Check, Close, Link,
+    ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Grip, Wave, PopOut, Pip, Expand, Shrink, Upload,
+}
+
+pub fn dialog<R>(ctx: &egui::Context, title: &str, open: &mut bool, width: f32, add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+    if !*open { return None; }
+    let mut keep = true;
+    let frame = egui::Frame::window(&ctx.style()).rounding(14.0).inner_margin(egui::Margin::symmetric(18.0, 14.0));
+    let shown = egui::Window::new(title).id(egui::Id::new(("cardify_dialog", title))).title_bar(false).collapsible(false).resizable(false)
+        .default_width(width).pivot(egui::Align2::CENTER_TOP).default_pos(egui::pos2(ctx.screen_rect().center().x, ctx.screen_rect().top() + 64.0))
+        .frame(frame).show(ctx, |ui| {
+            ui.set_width(width);
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(title).font(strong(16.0)).color(ui.visuals().strong_text_color()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icon_button(ui, Icon::Close, 26.0, false).on_hover_text("Close").clicked() { keep = false; }
+                });
+            });
+            ui.add_space(4.0);
+            add(ui)
+        });
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) { keep = false; }
+    *open = keep;
+    shown.and_then(|r| r.inner)
 }
 
 pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -400,6 +474,11 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Gift => vec![Shape::rect_stroke(Rect::from_min_max(p(4.5, 10.5), p(19.5, 20.0)), 1.5 * s, stroke), Shape::rect_stroke(Rect::from_min_max(p(3.5, 7.0), p(20.5, 10.5)), 1.5 * s, stroke), line(&[(12.0, 7.0), (12.0, 20.0)]), line(&[(12.0, 7.0), (9.0, 4.0), (7.5, 5.5), (12.0, 7.0), (15.0, 4.0), (16.5, 5.5), (12.0, 7.0)])],
         Icon::Stack => vec![Shape::rect_stroke(Rect::from_min_max(p(3.5, 7.5), p(16.5, 20.5)), 2.5 * s, stroke), line(&[(7.5, 3.5), (18.0, 3.5), (20.5, 6.0), (20.5, 16.5)])],
         Icon::Wave => vec![line(&[(4.0, 10.5), (4.0, 13.5)]), line(&[(8.0, 7.0), (8.0, 17.0)]), line(&[(12.0, 3.5), (12.0, 20.5)]), line(&[(16.0, 8.0), (16.0, 16.0)]), line(&[(20.0, 10.5), (20.0, 13.5)])],
+        Icon::PopOut => vec![line(&[(13.5, 4.5), (4.5, 4.5), (4.5, 19.5), (19.5, 19.5), (19.5, 10.5)]), line(&[(11.0, 13.0), (20.0, 4.0)]), line(&[(14.5, 4.0), (20.0, 4.0), (20.0, 9.5)])],
+        Icon::Pip => vec![Shape::rect_stroke(Rect::from_min_max(p(3.0, 5.0), p(21.0, 19.0)), 2.5 * s, stroke), Shape::rect_filled(Rect::from_min_max(p(12.0, 11.5), p(18.5, 16.5)), 1.5 * s, color)],
+        Icon::Expand => vec![line(&[(4.0, 9.5), (4.0, 4.0), (9.5, 4.0)]), line(&[(14.5, 4.0), (20.0, 4.0), (20.0, 9.5)]), line(&[(20.0, 14.5), (20.0, 20.0), (14.5, 20.0)]), line(&[(9.5, 20.0), (4.0, 20.0), (4.0, 14.5)])],
+        Icon::Shrink => vec![line(&[(9.0, 3.5), (9.0, 9.0), (3.5, 9.0)]), line(&[(15.0, 3.5), (15.0, 9.0), (20.5, 9.0)]), line(&[(20.5, 15.0), (15.0, 15.0), (15.0, 20.5)]), line(&[(3.5, 15.0), (9.0, 15.0), (9.0, 20.5)])],
+        Icon::Upload => vec![line(&[(12.0, 15.5), (12.0, 4.0)]), line(&[(7.0, 9.0), (12.0, 4.0), (17.0, 9.0)]), line(&[(4.0, 15.5), (4.0, 20.0), (20.0, 20.0), (20.0, 15.5)])],
         Icon::ChevronLeft => vec![line(&[(14.5, 5.5), (8.0, 12.0), (14.5, 18.5)])],
         Icon::ChevronRight => vec![line(&[(9.5, 5.5), (16.0, 12.0), (9.5, 18.5)])],
         Icon::ChevronUp => vec![line(&[(5.5, 14.5), (12.0, 8.0), (18.5, 14.5)])],
@@ -436,7 +515,6 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             ]
         }
         Icon::Card => vec![closed(&[(9.0, 3.5), (19.0, 3.5), (19.0, 20.5), (5.0, 20.5), (5.0, 7.5)]), line(&[(10.0, 6.5), (10.0, 9.5)]), line(&[(13.0, 6.5), (13.0, 9.5)]), line(&[(16.0, 6.5), (16.0, 9.5)])],
-        Icon::Warn => vec![closed(&[(12.0, 4.0), (21.0, 19.5), (3.0, 19.5)]), line(&[(12.0, 9.5), (12.0, 14.0)]), dot(12.0, 16.8, 1.1)],
         Icon::Check => vec![line(&[(5.0, 12.5), (10.0, 17.5), (19.5, 7.0)])],
         Icon::Close => vec![line(&[(6.0, 6.0), (18.0, 18.0)]), line(&[(18.0, 6.0), (6.0, 18.0)])],
         Icon::Link => vec![line(&[(10.5, 13.5), (13.5, 10.5)]), line(&[(9.0, 11.0), (6.5, 13.5), (6.5, 16.0), (8.0, 17.5), (10.5, 17.5), (13.0, 15.0)]), line(&[(15.0, 13.0), (17.5, 10.5), (17.5, 8.0), (16.0, 6.5), (13.5, 6.5), (11.0, 9.0)])],
@@ -486,7 +564,7 @@ pub fn nav(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> Response {
             ui.painter().rect_filled(rect, 10.0, accent.gamma_multiply(0.16));
             ui.painter().rect_filled(Rect::from_center_size(rect.left_center() + Vec2::new(1.5, 0.0), Vec2::new(3.0, 16.0)), 2.0, accent);
         } else if response.hovered() {
-            ui.painter().rect_filled(rect, 10.0, v.widgets.hovered.weak_bg_fill);
+            ui.painter().rect_filled(rect, 10.0, v.strong_text_color().gamma_multiply(0.08));
         }
         paint(ui.painter(), Rect::from_center_size(rect.left_center() + Vec2::new(20.0, 0.0), Vec2::splat(18.0)), icon, if selected { accent } else { ink });
         let font = if selected { strong(14.0) } else { FontId::proportional(14.0) };
@@ -523,8 +601,8 @@ pub fn slim_slider(ui: &mut Ui, rail: f32) {
     ui.spacing_mut().slider_rail_height = rail;
     let v = ui.visuals_mut();
     let knob = if v.dark_mode { Color32::WHITE } else { Color32::from_rgb(30, 30, 36) };
-    let rail = if v.dark_mode { Color32::from_white_alpha(38) } else { Color32::from_black_alpha(40) };
-    for (w, grow) in [(&mut v.widgets.inactive, 0.0), (&mut v.widgets.hovered, 1.0), (&mut v.widgets.active, 1.5)] {
+    let rail = if v.dark_mode { Color32::from_white_alpha(38) } else { Color32::from_black_alpha(70) };
+    for (w, grow) in [(&mut v.widgets.noninteractive, 0.0), (&mut v.widgets.inactive, 0.0), (&mut v.widgets.hovered, 1.0), (&mut v.widgets.active, 1.5)] {
         w.bg_fill = rail;
         w.fg_stroke = Stroke::new(5.5_f32, knob);
         w.bg_stroke = Stroke::NONE;
@@ -561,7 +639,8 @@ pub fn pill(ui: &mut Ui, icon: Option<Icon>, text: &str, primary: bool) -> Respo
             let fill = if v.dark_mode { Color32::WHITE } else { Color32::from_rgb(20, 20, 26) };
             (if response.hovered() { fill.gamma_multiply(0.92) } else { fill }, if v.dark_mode { Color32::from_rgb(12, 12, 16) } else { Color32::WHITE }, Stroke::NONE)
         } else {
-            (if response.hovered() { v.widgets.hovered.weak_bg_fill } else { Color32::from_white_alpha(14) }, v.strong_text_color(), Stroke::new(1.0_f32, v.widgets.hovered.bg_stroke.color))
+            let tint = v.strong_text_color();
+            (tint.gamma_multiply(if response.hovered() { 0.14 } else { 0.07 }), tint, Stroke::new(1.0_f32, tint.gamma_multiply(0.22)))
         };
         ui.painter().rect(rect, 19.0, fill, stroke);
         let mut x = rect.left() + 18.0;
