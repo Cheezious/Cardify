@@ -1,6 +1,10 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod chrome;
 mod spotify;
+mod ui;
 mod video;
+mod visualizer;
+use ui::Icon;
 use eframe::egui;
 use lofty::prelude::*;
 use chrono::Datelike;
@@ -85,7 +89,7 @@ fn missing_text(flags: u8) -> String {
 }
 
 #[derive(PartialEq, Clone)]
-enum View { All, Liked, Albums, Album(AlbumId), Folder(String), Playlist(String), Artists, Artist(String), Wrapped(i32), Recent, Most, RecentAlbums, Suggestions, Videos, Missing }
+enum View { All, Liked, Albums, Album(AlbumId), Folder(String), Playlist(String), Artists, Artist(String), Wrapped(i32), Recent, Most, RecentAlbums, Suggestions, Videos, Missing, Visualizer }
 
 // what you picked in a song's music video menu
 #[derive(Clone, Copy)]
@@ -270,7 +274,7 @@ const GENRES: &[&str] = &[
     "Soundtrack", "Instrumental", "Experimental",
 ];
 
-const THEMES: [&str; 7] = ["Spotify", "Dark", "Light", "Midnight", "Forest", "Rose", "Custom"];
+const THEMES: [&str; 10] = ["Studio", "Aurora", "Ember", "Spotify", "Dark", "Light", "Midnight", "Forest", "Rose", "Custom"];
 
 // Mac and Linux use HOME, Windows uses USERPROFILE
 fn home() -> PathBuf {
@@ -281,9 +285,8 @@ fn colour_file() -> PathBuf {
     home().join(".card-player-colours")
 }
 
-// a new install gets Spotify's look; once you pick a theme of your own it is left alone
 fn load_theme() -> String {
-    fs::read_to_string(theme_file()).unwrap_or_else(|_| "Spotify".into())
+    fs::read_to_string(theme_file()).unwrap_or_else(|_| "Studio".into())
 }
 
 // your own background, highlight, text and accent colours, saved as twelve numbers
@@ -310,9 +313,15 @@ struct Look {
 
 fn look_file() -> PathBuf { home().join(".card-player-look") }
 
+fn prefs_file() -> PathBuf { home().join(".card-player-style") }
+
+fn load_prefs() -> ui::Prefs {
+    ui::Prefs::from_text(&fs::read_to_string(prefs_file()).unwrap_or_default())
+}
+
 impl Default for Look {
     fn default() -> Self {
-        Look { play_icon: "▶".into(), pause_icon: "⏸".into(), bar: [30, 215, 96], bar_height: 8.0 }
+        Look { play_icon: "▶".into(), pause_icon: "⏸".into(), bar: [255, 77, 141], bar_height: 6.0 }
     }
 }
 
@@ -404,6 +413,7 @@ fn spotify() -> egui::Visuals {
 fn visuals(name: &str) -> egui::Visuals {
     use egui::Color32 as C;
     if name == "Spotify" { return spotify(); }
+    if let Some(v) = ui::themed(name) { return v; }
     let (mut v, colors) = match name {
         "Light" => return egui::Visuals::light(),
         "Midnight" => (egui::Visuals::dark(), Some((C::from_rgb(16, 20, 44), C::from_rgb(70, 90, 190)))),
@@ -754,6 +764,10 @@ struct App {
     // how the player looks otherwise: the play and pause icons, and the progress bar
     look: Look,
     show_colours: bool,
+    prefs: ui::Prefs,
+    tap: visualizer::Tap,
+    visual: visualizer::Visualizer,
+    show_about: bool,
     queue: Vec<usize>,
     now: Option<usize>,
     shuffle: bool,
@@ -809,7 +823,7 @@ impl App {
             // a remembered card starts as "missing", so it loads as soon as it's found
             missing: !card.as_os_str().is_empty(),
             _stream: stream, handle, sink: None, root: card, songs: vec![], covers: HashMap::new(),
-            art_picks: HashMap::new(), icons: HashMap::new(), playlist_icons: HashMap::new(), rename_text: String::new(), rename_for: String::new(), spotify_links: HashMap::new(), linked: None, spotify_text: String::new(), spotify_rx, spotify_tx, client_id, token, login_open: false, link_for: None, show_missing: false, liked: HashSet::new(), view: View::All, suggestions: vec![], suggest_sig: (0, 0, 0, 0, 0), suggest_nonce: 0, colours: load_colours(), look: load_look(), show_colours: false, search: String::new(), length: 0.0, seek_len: 0.0, last_seek: None, playlists: BTreeMap::new(), playlist_order: vec![], side_sel: None, side_rename: None, side_text: String::new(), new_name: String::new(), moves: HashMap::new(), move_text: String::new(), genres: HashMap::new(), genre_text: String::new(), album_artist: String::new(),
+            art_picks: HashMap::new(), icons: HashMap::new(), playlist_icons: HashMap::new(), rename_text: String::new(), rename_for: String::new(), spotify_links: HashMap::new(), linked: None, spotify_text: String::new(), spotify_rx, spotify_tx, client_id, token, login_open: false, link_for: None, show_missing: false, liked: HashSet::new(), view: View::All, suggestions: vec![], suggest_sig: (0, 0, 0, 0, 0), suggest_nonce: 0, colours: load_colours(), look: load_look(), show_colours: false, prefs: load_prefs(), tap: visualizer::tap(), visual: visualizer::Visualizer::new(load_prefs().visualizer), show_about: false, search: String::new(), length: 0.0, seek_len: 0.0, last_seek: None, playlists: BTreeMap::new(), playlist_order: vec![], side_sel: None, side_rename: None, side_text: String::new(), new_name: String::new(), moves: HashMap::new(), move_text: String::new(), genres: HashMap::new(), genre_text: String::new(), album_artist: String::new(),
             theme: load_theme(), queue: vec![],
             now: None, shuffle: false, repeat: false, volume: 0.8, speed: 1.0, scan: None, scanned: false, media_hold: None, glow: None, controls_w: 0.0, right_w: 0.0, videos: HashMap::new(), clips: vec![], fixes: HashMap::new(), removing: None, untagged: None, video_tx, video_rx,
             status: "Insert your card, then open it.".into(),
@@ -1074,7 +1088,7 @@ impl App {
             (Some(source), Ok(sink)) => {
                 sink.set_volume(self.volume);
                 sink.set_speed(self.speed);
-                sink.append(source);
+                sink.append(visualizer::tapped(source, self.tap.clone()));
                 self.sink = Some(sink);
                 self.status = self.songs[i].name.clone();
                 true
@@ -1833,13 +1847,14 @@ impl App {
         }
         ui.horizontal_top(|ui| {
             match &icon {
-                Some(t) => { ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), egui::vec2(128.0, 128.0)))); }
-                None => letter_tile(ui, name, 128.0),
+                Some(t) => { ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), egui::vec2(168.0, 168.0))).rounding(14.0)); }
+                None => letter_tile(ui, name, 168.0),
             }
+            ui.add_space(10.0);
             ui.vertical(|ui| {
                 ui.add_space(8.0);
-                ui.label(egui::RichText::new("PLAYLIST").size(11.0).color(spotify_grey()));
-                ui.heading(name);
+                ui.label(egui::RichText::new("PLAYLIST").font(ui::strong(11.0)).color(ui.visuals().weak_text_color()).extra_letter_spacing(1.0));
+                ui.label(egui::RichText::new(name).font(ui::strong(34.0)).color(ui.visuals().strong_text_color()));
                 let mut about = format!("{songs} song{}", if songs == 1 { "" } else { "s" });
                 if let Some(spotify) = self.spotify_links.get(name) {
                     about += &format!("  ·  linked to {spotify}");
@@ -1852,7 +1867,7 @@ impl App {
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.add(egui::Button::new(egui::RichText::new(format!("{}  Play all", self.look.play_icon)).color(egui::Color32::BLACK)).fill(accent_of(self.colours))).clicked() {
+                    if ui::pill(ui, Some(Icon::Play), "Play all", true).clicked() {
                         play_all = true;
                     }
                     ui.menu_button("Rename...", |ui| {
@@ -2033,10 +2048,13 @@ impl App {
     }
 
     // the keyboard's rewind, play/pause and fast forward keys arrive through macOS
-    fn connect_media_keys(&mut self, ctx: egui::Context) {
-        // Windows needs a window handle for media keys, and crashes without one
-        if cfg!(windows) { return; }
-        let config = PlatformConfig { dbus_name: "cardify", display_name: "Cardify", hwnd: None };
+    fn connect_media_keys(&mut self, ctx: egui::Context, hwnd: Option<*mut std::ffi::c_void>) {
+        if cfg!(windows) && hwnd.is_none() { return; }
+        if cfg!(target_os = "linux") && std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none()
+            && !std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|dir| Path::new(&dir).join("bus").exists()) {
+            return;
+        }
+        let config = PlatformConfig { dbus_name: "cardify", display_name: "Cardify", hwnd };
         let Ok(mut media) = MediaControls::new(config) else { return };
         let (sender, receiver) = mpsc::channel();
         if media.attach(move |event| {
@@ -2502,12 +2520,15 @@ impl App {
         let mut pos = self.heard().min(self.length);
         // the bar has a colour and a thickness of its own, set in the colours window
         let [r, g, b] = self.look.bar;
+        let bar_colour = if self.look.bar == Look::default().bar { ui.visuals().selection.bg_fill } else { egui::Color32::from_rgb(r, g, b) };
         ui.horizontal(|ui| {
-            ui.label(time(pos));
-            ui.spacing_mut().slider_width = (ui.available_width() - 60.0).max(100.0);
-            ui.spacing_mut().slider_rail_height = self.look.bar_height;
+            let full = ui.available_width();
+            let label_w = 44.0;
+            ui.add_sized([label_w, 18.0], egui::Label::new(egui::RichText::new(time(pos)).size(12.5).color(ui.visuals().weak_text_color())));
+            ui.spacing_mut().slider_width = (full - 2.0 * label_w - 2.0 * ui.spacing().item_spacing.x).max(100.0);
+            ui::slim_slider(ui, self.look.bar_height);
             // the filled part of a slider is drawn in the selection colour
-            ui.visuals_mut().selection.bg_fill = egui::Color32::from_rgb(r, g, b);
+            ui.visuals_mut().selection.bg_fill = bar_colour;
             let bar = egui::Slider::new(&mut pos, 0.0..=self.length.max(1.0)).show_value(false).trailing_fill(true);
             let knob = ui.add_enabled(self.sink.is_some(), bar);
             // while held still, replay one second from that spot instead of jumping every frame
@@ -2527,7 +2548,7 @@ impl App {
             } else if jump {
                 self.scrub = Some((pos, Instant::now()));
             }
-            ui.label(time(self.length));
+            ui.add_sized([label_w, 18.0], egui::Label::new(egui::RichText::new(time(self.length)).size(12.5).color(ui.visuals().weak_text_color())));
         });
     }
 
@@ -2536,7 +2557,7 @@ impl App {
         let mut list: Vec<usize> = (0..self.songs.len()).filter(|&i| {
             let s = &self.songs[i];
             let in_view = match &self.view {
-                View::All | View::Albums | View::Artists | View::Wrapped(_) | View::Suggestions | View::Videos => true,
+                View::All | View::Albums | View::Artists | View::Wrapped(_) | View::Suggestions | View::Videos | View::Visualizer => true,
                 View::Missing => s.missing != 0,
                 View::Artist(a) => s.artists.contains(a),
                 View::Album(a) => &s.album == a,
@@ -2608,8 +2629,43 @@ impl App {
     // the theme you chose, with Spotify's green buttons and roomier rows when that's the one
     // the theme you chose. In the Spotify theme the soft buttons are green (the ones with a
     // background of their own, such as the selected row, are set in `spotify` and left alone)
+    fn backdrop(&mut self, ctx: &egui::Context) -> bool {
+        let shade = if self.prefs.backdrop == ui::Backdrop::Theme { self.prefs.dim * 0.4 } else { self.prefs.dim };
+        let sigma = self.prefs.blur;
+        let shown = match self.prefs.backdrop.clone() {
+            ui::Backdrop::Plain => false,
+            ui::Backdrop::Theme => ui::paint_backdrop(ctx, &format!("theme {}", self.theme), || ui::theme_backdrop(&self.theme), shade),
+            ui::Backdrop::Picture(path) => ui::paint_backdrop(ctx, &format!("picture {} {sigma}", path.display()), || fs::read(&path).ok().and_then(|b| ui::blurred(&b, sigma)), shade),
+            ui::Backdrop::Cover => match self.now {
+                Some(i) => {
+                    let (art, path) = (self.songs[i].art, self.songs[i].path.clone());
+                    ui::paint_backdrop(ctx, &format!("cover {art} {sigma}"), || cover_bytes(&path).and_then(|b| ui::blurred(&b, sigma)), shade)
+                }
+                None => ui::paint_backdrop(ctx, &format!("theme {}", self.theme), || ui::theme_backdrop(&self.theme), shade),
+            },
+        };
+        ui::set_glass(ctx, shown.then_some(self.prefs.glass));
+        shown
+    }
+
+    fn save_prefs(&self) {
+        let _ = fs::write(prefs_file(), self.prefs.to_text());
+    }
+
     fn plain_theme(&self, ctx: &egui::Context) {
-        ctx.set_visuals(if self.theme == "Custom" { custom(self.colours) } else { visuals(&self.theme) });
+        let mut look = if self.theme == "Custom" { custom(self.colours) } else { visuals(&self.theme) };
+        if let (Some([r, g, b]), true) = (self.prefs.accent, self.theme != "Custom") {
+            look.selection.bg_fill = egui::Color32::from_rgb(r, g, b);
+        }
+        ctx.set_visuals(look);
+        if ui::palette(&self.theme).is_some() {
+            let mut style = (*ctx.style()).clone();
+            ui::studio_spacing(&mut style);
+            if style.spacing.item_spacing != ctx.style().spacing.item_spacing || style.spacing.button_padding != ctx.style().spacing.button_padding {
+                ctx.set_style(style);
+            }
+            return;
+        }
         if self.theme != "Spotify" { return; }
         let mut style = (*ctx.style()).clone();
         style.visuals.widgets.inactive.weak_bg_fill = spotify_green().linear_multiply(0.22);
@@ -2634,9 +2690,10 @@ impl App {
         let (mut add, mut remove, mut moved) = (None, None, None);
         let sortable = matches!(self.view, View::Album(_) | View::Playlist(_)) && self.search.is_empty();
         let (mut clicked, mut like) = (None, None);
+        let mut pause_now = false;
         let mut video_action: Option<(usize, VideoAction)> = None;
         // show_rows only draws what is on screen, so big cards stay smooth
-        let height = 40.0;
+        let height = 46.0;
         let area = egui::ScrollArea::vertical().auto_shrink(false);
         let mut rows = |ui: &mut egui::Ui, range: std::ops::Range<usize>| {
             let mut edges = Vec::new(); // where each row sits, for dropping
@@ -2648,24 +2705,48 @@ impl App {
                     // hold this handle and drag the song to its new place
                     if sortable {
                         ui.dnd_drag_source(egui::Id::new(("drag", i)), row, |ui| {
-                            ui.add_sized([24.0, height], egui::Label::new("☰").selectable(false));
+                            let (spot, _) = ui.allocate_exact_size(egui::vec2(24.0, height), egui::Sense::hover());
+                            ui::paint(ui.painter(), egui::Rect::from_center_size(spot.center(), egui::vec2(16.0, 16.0)), Icon::Grip, ui.visuals().weak_text_color());
                         });
                     }
                     // albums use the track number from the file, other lists count down the page
                     let track = self.songs[i].order.1;
                     let number = if matches!(self.view, View::Album(_)) && track > 0 && !self.positions.contains_key(&self.songs[i].key) { track as usize } else { row + 1 };
-                    ui.add_sized([36.0, height], egui::Label::new(number.to_string()));
+                    let ink = if self.now == Some(i) { ui.visuals().selection.bg_fill } else { ui.visuals().weak_text_color() };
+                    ui.add_sized([28.0, height], egui::Label::new(egui::RichText::new(number.to_string()).color(ink)));
+                    let this_playing = self.now == Some(i) && self.sink.as_ref().is_some_and(|s| !s.is_paused());
+                    if ui::icon_button(ui, if this_playing { Icon::Pause } else { Icon::Play }, 32.0, self.now == Some(i))
+                        .on_hover_text(if this_playing { "Pause" } else { "Play" }).clicked() {
+                        if self.now == Some(i) { pause_now = true; } else { clicked = Some(i); }
+                    }
                     match &art {
-                        Some(t) => { ui.image(egui::load::SizedTexture::new(t.id(), egui::vec2(height, height))); }
+                        Some(t) => { ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), egui::vec2(height, height))).rounding(8.0)); }
                         None => { ui.add_sized([height, height], egui::Label::new("♪")); }
                     }
-                    let heart = if self.liked.contains(&self.songs[i].key) { "♥" } else { "♡" };
-                    if ui.button(heart).clicked() { like = Some(i); }
-                    if sortable {
-                        if ui.button("⬆").on_hover_text("Move up").clicked() { moved = Some((row, row.saturating_sub(1))); }
-                        if ui.button("⬇").on_hover_text("Move down").clicked() { moved = Some((row, row + 1)); }
+                    let song_key = format!("song\t{}", self.songs[i].key);
+                    let plays = if self.view == View::Most { format!("  ·  {} plays", self.plays(&self.songs[i].key)) } else { String::new() };
+                    let genre = self.genres.get(&song_key).or_else(|| self.genres.get(&self.album_key(&self.songs[i].album)))
+                        .map_or(String::new(), |g| format!("  ·  {g}"));
+                    let actions = if sortable { 330.0 } else { 220.0 } + if self.labels.contains_key(&song_key) { 48.0 } else { 0.0 };
+                    let room = ui.available_width() - actions;
+                    let subtitle = format!("{}{genre}{plays}", self.songs[i].artist);
+                    if ui::song_title(ui, room, height, &self.songs[i].name, &subtitle, self.now == Some(i)).clicked() { clicked = Some(i); }
+                    ui::quiet_buttons(ui);
+                    if let Some(l) = self.labels.get(&song_key) {
+                        badge(ui, l);
                     }
-                    ui.menu_button("+", |ui| {
+                    if self.videos.contains_key(&self.songs[i].key) {
+                        if ui::icon_button(ui, Icon::Film, 32.0, false).on_hover_text("Play music video").clicked() { video_action = Some((i, VideoAction::Watch)); }
+                    } else {
+                        ui.add_space(40.0);
+                    }
+                    let liked = self.liked.contains(&self.songs[i].key);
+                    if ui::icon_button(ui, if liked { Icon::HeartFill } else { Icon::Heart }, 32.0, liked).on_hover_text(if liked { "Liked" } else { "Like" }).clicked() { like = Some(i); }
+                    if sortable {
+                        if ui::icon_button(ui, Icon::ChevronUp, 32.0, false).on_hover_text("Move up").clicked() { moved = Some((row, row.saturating_sub(1))); }
+                        if ui::icon_button(ui, Icon::ChevronDown, 32.0, false).on_hover_text("Move down").clicked() { moved = Some((row, row + 1)); }
+                    }
+                    ui.menu_button(egui::RichText::new("+").size(20.0), |ui| {
                         if self.playlists.is_empty() { ui.label("Create a playlist first"); }
                         for name in self.playlist_names() {
                             if ui.button(format!("Add to {name}")).clicked() {
@@ -2679,9 +2760,8 @@ impl App {
                                 ui.close_menu();
                             }
                         }
-                    });
-                    let song_key = format!("song\t{}", self.songs[i].key);
-                    ui.menu_button("•••", |ui| {
+                    }).response.on_hover_text("Add to a playlist");
+                    ui.menu_button(egui::RichText::new("•••").size(15.0), |ui| {
                         self.label_menu(ui, song_key.clone(), false);
                         ui.separator();
                         self.genre_menu(ui, song_key.clone());
@@ -2696,17 +2776,6 @@ impl App {
                             ui.close_menu();
                         }
                     });
-                    if self.videos.contains_key(&self.songs[i].key) {
-                        if ui.button("🎬").on_hover_text("Play music video").clicked() { video_action = Some((i, VideoAction::Watch)); }
-                    }
-                    let plays = if self.view == View::Most { format!("  ·  {} plays", self.plays(&self.songs[i].key)) } else { String::new() };
-                    if let Some(l) = self.labels.get(&song_key) {
-                        badge(ui, l);
-                    }
-                    // a song without its own genre takes the album's
-                    let genre = self.genres.get(&song_key).or_else(|| self.genres.get(&self.album_key(&self.songs[i].album)))
-                        .map_or(String::new(), |g| format!("  ·  {g}"));
-                    if ui.selectable_label(self.now == Some(i), format!("{}\n{}{genre}{plays}", self.songs[i].name, self.songs[i].artist)).clicked() { clicked = Some(i); }
                 }).response;
                 if let Some((g, since, scrolled)) = self.glow {
                     if g == i {
@@ -2775,6 +2844,7 @@ impl App {
             if let Some(songs) = self.playlists.get_mut(&name) { songs.retain(|k| k != key); }
             self.save_playlists();
         }
+        if pause_now { self.play_pause(); }
         if let Some(i) = clicked {
             self.queue = list;
             self.play(i);
@@ -2826,7 +2896,72 @@ impl eframe::App for App {
         let accent_before = self.colours[3];
         self.spotify_done();
         self.spotify_window(ctx);
-        egui::Window::new("Your look").open(&mut self.show_colours).resizable(false).show(ctx, |ui| {
+        let mut pick_picture = false;
+        egui::Window::new("Appearance").open(&mut self.show_colours).resizable(false).default_width(430.0).show(ctx, |ui| {
+            let mut prefs_changed = false;
+            let heading = |ui: &mut egui::Ui, text: &str| { ui.add_space(4.0); ui.label(egui::RichText::new(text).font(ui::strong(13.5)).color(ui.visuals().strong_text_color())); };
+            heading(ui, "Theme");
+            ui.horizontal_wrapped(|ui| {
+                for name in THEMES {
+                    if ui.selectable_label(self.theme == name, name).clicked() {
+                        self.theme = name.into();
+                        let _ = fs::write(theme_file(), name);
+                    }
+                }
+            });
+            heading(ui, "Accent colour");
+            ui.horizontal_wrapped(|ui| {
+                if ui.selectable_label(self.prefs.accent.is_none(), "Theme's own").clicked() { self.prefs.accent = None; prefs_changed = true; }
+                for (name, rgb) in ui::ACCENTS {
+                    let (spot, hit) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
+                    let on = self.prefs.accent == Some(rgb);
+                    ui.painter().circle_filled(spot.center(), 10.0, egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
+                    if on { ui.painter().circle_stroke(spot.center(), 12.0, egui::Stroke::new(2.0_f32, ui.visuals().strong_text_color())); }
+                    if hit.on_hover_text(name).clicked() { self.prefs.accent = Some(rgb); prefs_changed = true; }
+                }
+                let mut mine = self.prefs.accent.unwrap_or([52, 222, 150]);
+                if ui.color_edit_button_srgb(&mut mine).on_hover_text("Any colour").changed() { self.prefs.accent = Some(mine); prefs_changed = true; }
+            });
+            heading(ui, "Background");
+            ui.horizontal_wrapped(|ui| {
+                for (choice, label) in [(ui::Backdrop::Theme, "Theme gradient"), (ui::Backdrop::Cover, "Album art"), (ui::Backdrop::Plain, "None")] {
+                    if ui.selectable_label(self.prefs.backdrop == choice, label).clicked() {
+                        self.prefs.backdrop = choice;
+                        prefs_changed = true;
+                    }
+                }
+                let mine = matches!(self.prefs.backdrop, ui::Backdrop::Picture(_));
+                if ui.selectable_label(mine, "Your picture...").on_hover_text("Any PNG or JPEG, shown blurred behind the glass panels").clicked() { pick_picture = true; }
+            });
+            egui::Grid::new("glass_settings").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
+                ui.label("Glass");
+                prefs_changed |= ui.add(egui::Slider::new(&mut self.prefs.glass, 0.15..=0.95).show_value(false))
+                    .on_hover_text("How solid the panels are over the background. Left is clearer").changed();
+                ui.end_row();
+                ui.label("Blur");
+                prefs_changed |= ui.add(egui::Slider::new(&mut self.prefs.blur, 1.0..=16.0).show_value(false))
+                    .on_hover_text("How soft your picture or the album art is behind the glass").changed();
+                ui.end_row();
+                ui.label("Dim");
+                prefs_changed |= ui.add(egui::Slider::new(&mut self.prefs.dim, 0.0..=0.85).show_value(false))
+                    .on_hover_text("Darkens the background so text stays easy to read").changed();
+                ui.end_row();
+            });
+            heading(ui, "Albums on Home");
+            ui.horizontal(|ui| {
+                prefs_changed |= ui.selectable_value(&mut self.prefs.carousel, false, "Row").changed();
+                prefs_changed |= ui.selectable_value(&mut self.prefs.carousel, true, "Carousel").changed();
+            });
+            if cfg!(target_os = "linux") {
+                heading(ui, "Window");
+                if ui.checkbox(&mut self.prefs.desktop_frame, "Use the desktop's title bar").on_hover_text("Shows your desktop's own title bar, with the menus in a row under it").changed() {
+                    prefs_changed = true;
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Decorations(self.prefs.desktop_frame));
+                }
+            }
+            if prefs_changed { let _ = fs::write(prefs_file(), self.prefs.to_text()); }
+            ui.add_space(6.0);
+            egui::CollapsingHeader::new("Custom theme colours and the play button").show(ui, |ui| {
             for (colour, name) in self.colours.iter_mut().zip(["Background", "Highlight and buttons", "Text", "Accent: title, play button, progress bar"]) {
                 ui.horizontal(|ui| {
                     changed |= ui.color_edit_button_srgb(colour).changed();
@@ -2851,7 +2986,14 @@ impl eframe::App for App {
                     .on_hover_text("How thick it is");
             });
             if icon_changed { save_look(&self.look); }
+            });
         });
+        if pick_picture {
+            if let Some(path) = rfd::FileDialog::new().add_filter("Picture", &["png", "jpg", "jpeg"]).pick_file() {
+                self.prefs.backdrop = ui::Backdrop::Picture(path);
+                self.save_prefs();
+            }
+        }
         if changed {
             self.theme = "Custom".into();
             let numbers: Vec<String> = self.colours.iter().flatten().map(u8::to_string).collect();
@@ -2918,55 +3060,88 @@ impl eframe::App for App {
         }
         self.track_listening();
         self.refresh_suggestions();
-        egui::TopBottomPanel::top("top").show(ctx, |ui| {
+        let mut actions = chrome::native_actions();
+        actions.extend(chrome::shortcuts(ctx));
+        let own_frame = chrome::uses_own_frame(self.prefs.desktop_frame);
+        if own_frame { chrome::resize_edges(ctx); }
+        chrome::about(ctx, &mut self.show_about);
+        let glassy = self.backdrop(ctx);
+        let ground = if glassy { egui::Color32::TRANSPARENT } else { ctx.style().visuals.panel_fill };
+        egui::TopBottomPanel::top("top")
+            .frame(egui::Frame::none().fill(ground).inner_margin(egui::Margin { left: 18.0, right: 16.0, top: 12.0, bottom: 4.0 }))
+            .show_separator_line(false)
+            .show(ctx, |ui| {
+            if own_frame { chrome::drag_bar(ui, ui.max_rect()); }
             ui.horizontal(|ui| {
-                let title = egui::RichText::new("Cardify").size(22.0).strong().color(accent_of(self.colours));
-                ui.label(title);
-                if ui.button("Open music card").clicked() {
-                    self.pick_card();
+                ui.set_min_height(38.0);
+                let mark = ui::brand_mark(ctx);
+                ui.add(egui::Image::new(egui::load::SizedTexture::new(mark.id(), egui::vec2(30.0, 26.0))));
+                ui.label(egui::RichText::new("Cardify").font(ui::strong(19.0)).color(ui.visuals().strong_text_color()));
+                ui.add_space(8.0);
+                if !cfg!(target_os = "macos") {
+                    actions.extend(chrome::menu_bar(ui, self.shuffle, self.repeat));
+                    ui.add_space(6.0);
                 }
-                let (text, hint) = if self.new_on_card {
-                    ("🔄 Card changed - Refresh", "Songs were added or removed on the card")
-                } else {
-                    ("🔄 Refresh", "Reload the card")
-                };
-                let mut button = egui::Button::new(text);
-                if self.new_on_card { button = button.fill(ui.visuals().selection.bg_fill); }
-                let shortcut = if cfg!(target_os = "macos") { "Cmd+R" } else { "Ctrl+R" };
-                if ui.add(button).on_hover_text(format!("{hint} ({shortcut})")).clicked() { self.refresh(); }
-                ui.add(egui::TextEdit::singleline(&mut self.search).id(egui::Id::new("search")).hint_text("Search"));
-                if ui.button("Look").on_hover_text("Colours, the play button's icons, and the progress bar").clicked() { self.show_colours = !self.show_colours; }
-                if ui.button("Spotify").on_hover_text("Sign in, or link a playlist to its Spotify page").clicked() {
-                    // the sign-in lives with the current playlist when there is one
-                    self.link_for = match &self.view { View::Playlist(name) => Some(name.clone()), _ => self.playlists.keys().next().cloned() };
-                    if self.link_for.is_none() { self.status = "Create a playlist first, then link it.".into(); }
-                }
-                egui::ComboBox::from_label("Rating").selected_text(if self.filter.is_empty() { "All".to_string() } else { self.filter.clone() }).show_ui(ui, |ui| {
-                    for (value, text) in [("", "All"), ("E", "Explicit (E)"), ("M", "Mild (M)"), ("C", "Clean (C)"), ("I", "Instrumental (I)"), ("EMC", "Mix (EMC)"), ("EMCI", "Mix (EMCI)")] {
-                        ui.selectable_value(&mut self.filter, value.to_string(), text);
-                    }
+                egui::Frame::none().fill(ui.visuals().extreme_bg_color).rounding(19.0).inner_margin(egui::Margin::symmetric(12.0, 7.0)).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let (spot, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                        ui::paint(ui.painter(), spot, Icon::Search, ui.visuals().weak_text_color());
+                        let right_group = if own_frame { 690.0 } else { 560.0 };
+                        let room = (ui.available_width() - right_group).clamp(90.0, 340.0);
+                        ui.add(egui::TextEdit::singleline(&mut self.search).id(egui::Id::new("search")).hint_text("Search songs, artists or albums").frame(false).desired_width(room));
+                    });
                 });
-                egui::ComboBox::from_label("Theme").selected_text(self.theme.clone()).show_ui(ui, |ui| {
-                    for name in THEMES {
-                        if ui.selectable_label(self.theme == name, name).clicked() {
-                            self.theme = name.into();
-                            let _ = fs::write(theme_file(), name);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.spacing_mut().interact_size.y = 34.0;
+                    if own_frame {
+                        chrome::caption_buttons(ui);
+                        ui.add_space(6.0);
+                    }
+                    if ui::pill(ui, Some(Icon::Card), "Open card", false).on_hover_text("Open a music card or any music folder").clicked() {
+                        self.pick_card();
+                    }
+                    let shortcut = if cfg!(target_os = "macos") { "Cmd+R" } else { "Ctrl+R" };
+                    if self.new_on_card {
+                        if ui::pill(ui, Some(Icon::Refresh), "Card changed", true).on_hover_text(format!("Songs were added or removed on the card. Refresh ({shortcut})")).clicked() { self.refresh(); }
+                    } else if ui::icon_button(ui, Icon::Refresh, 34.0, false).on_hover_text(format!("Reload the card ({shortcut})")).clicked() {
+                        self.refresh();
+                    }
+                    if ui::icon_button(ui, Icon::Gear, 34.0, self.show_colours).on_hover_text("Look: colours, the play button's icons, and the progress bar").clicked() { self.show_colours = !self.show_colours; }
+                    if ui::icon_button(ui, Icon::Link, 34.0, false).on_hover_text("Spotify: sign in, or link a playlist to its Spotify page").clicked() {
+                        self.link_for = match &self.view { View::Playlist(name) => Some(name.clone()), _ => self.playlists.keys().next().cloned() };
+                        if self.link_for.is_none() { self.status = "Create a playlist first, then link it.".into(); }
+                    }
+                    ui::quiet_buttons(ui);
+                    egui::ComboBox::from_id_source("theme").selected_text(format!("Theme · {}", self.theme)).show_ui(ui, |ui| {
+                        for name in THEMES {
+                            if ui.selectable_label(self.theme == name, name).clicked() {
+                                self.theme = name.into();
+                                let _ = fs::write(theme_file(), name);
+                            }
+                        }
+                    });
+                    egui::ComboBox::from_id_source("rating").selected_text(format!("Rating · {}", if self.filter.is_empty() { "All" } else { self.filter.as_str() })).show_ui(ui, |ui| {
+                        for (value, text) in [("", "All"), ("E", "Explicit (E)"), ("M", "Mild (M)"), ("C", "Clean (C)"), ("I", "Instrumental (I)"), ("EMC", "Mix (EMC)"), ("EMCI", "Mix (EMCI)")] {
+                            ui.selectable_value(&mut self.filter, value.to_string(), text);
+                        }
+                    });
+                    if let Some(n) = self.untagged {
+                        let text = format!("{n} missing tags");
+                        let button = egui::Button::new(egui::RichText::new(text).color(egui::Color32::BLACK)).fill(egui::Color32::from_rgb(245, 196, 60)).rounding(16.0);
+                        if ui.add(button).on_hover_text("Songs whose file has no name, artist or album inside it").clicked() {
+                            self.view = View::Missing;
                         }
                     }
                 });
-                // songs whose files have no name, artist or album: offer to look at them
-                if let Some(n) = self.untagged {
-                    let text = format!("⚠ {n} song{} missing tags - View", if n == 1 { "" } else { "s" });
-                    let button = egui::Button::new(egui::RichText::new(text).color(egui::Color32::BLACK)).fill(egui::Color32::from_rgb(235, 200, 40));
-                    if ui.add(button).on_hover_text("Songs whose file has no name, artist or album inside it").clicked() {
-                        self.view = View::Missing;
-                    }
-                }
             });
         });
 
-        egui::TopBottomPanel::bottom("player").show(ctx, |ui| {
-            ui.add_space(6.0);
+        egui::TopBottomPanel::bottom("player")
+            .frame(egui::Frame::none().fill(ground).inner_margin(egui::Margin { left: 8.0, right: 8.0, top: 0.0, bottom: 2.0 }))
+            .show_separator_line(false)
+            .show(ctx, |ui| {
+            ui::glass_panel(ui, ctx, 12.0, |ui| {
             let now_song = self.now;
             let cover_art = now_song.and_then(|i| {
                 let art = self.songs[i].art;
@@ -2982,6 +3157,9 @@ impl eframe::App for App {
             let at = |x: f32, y: f32, w: f32, h: f32| egui::Rect::from_min_size(full.min + egui::vec2(x, y), egui::vec2(w, h));
             let rects = if narrow {
                 [at(0.0, 0.0, (width - right_w).max(100.0), 72.0), at(0.0, 74.0, width, 78.0), at(width - right_w, 0.0, right_w, 72.0)]
+            } else if width >= 2.0 * right_w.max(260.0) + mid_want {
+                let side = right_w.max(260.0);
+                [at(0.0, 0.0, side, 80.0), at(side, 0.0, width - 2.0 * side, 80.0), at(width - side, 0.0, side, 80.0)]
             } else {
                 let mut left_w = ((width - mid_want) / 2.0).max(130.0);
                 if left_w + mid_want + right_w > width { left_w = (width - mid_want - right_w).max(130.0); }
@@ -2995,24 +3173,40 @@ impl eframe::App for App {
             ];
             {
                 // left: what's playing. Click the cover for the album, the name for the song, an artist for all their songs
-                cols[0].horizontal(|ui| {
-                    let Some(i) = now_song else { ui.label(&self.status); return };
-                    let size = egui::vec2(70.0, 70.0);
+                let left_w = rects[0].width();
+                cols[0].add_space(1.0);
+                cols[0].allocate_ui_with_layout(egui::vec2(left_w, 56.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let Some(i) = now_song else {
+                        let mark = ui::brand_mark(ctx);
+                        ui.add(egui::Image::new(egui::load::SizedTexture::new(mark.id(), egui::vec2(52.0, 45.0))));
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new("Nothing playing").font(ui::strong(15.0)).color(ui.visuals().strong_text_color()));
+                            ui.label(egui::RichText::new(&self.status).color(ui.visuals().weak_text_color()));
+                        });
+                        return;
+                    };
+                    let size = egui::vec2(56.0, 56.0);
                     let cover = match &cover_art {
-                        Some(t) => ui.add(egui::ImageButton::new(egui::load::SizedTexture::new(t.id(), size)).frame(false)),
-                        None => ui.add_sized(size, egui::Button::new("♪")),
+                        Some(t) => ui.add(egui::ImageButton::new(egui::Image::new(egui::load::SizedTexture::new(t.id(), size)).rounding(10.0)).frame(false)),
+                        None => ui.add_sized(size, egui::Button::new("♪").rounding(10.0)),
                     };
                     if cover.on_hover_text("Open album").clicked() {
                         self.search.clear();
                         self.view = View::Album(self.songs[i].album.clone());
                     }
+                    let liked = self.liked.contains(&self.songs[i].key);
                     ui.vertical(|ui| {
-                        ui.add_space(8.0);
+                        ui.spacing_mut().item_spacing.y = 2.0;
                         // a long title or a long list of artists scrolls instead of being cut off
-                        let room = ui.available_width();
+                        let needed = ui.fonts(|f| {
+                            let title = f.layout_no_wrap(self.songs[i].name.clone(), ui::strong(15.0), egui::Color32::WHITE).size().x;
+                            let by = f.layout_no_wrap(self.songs[i].artists.join(", "), egui::FontId::proportional(14.0), egui::Color32::WHITE).size().x;
+                            title.max(by) + 8.0
+                        });
+                        let room = needed.min((ui.available_width() - 44.0).max(60.0));
                         let song_id = egui::Id::new(("now_playing", i, self.songs[i].key.clone()));
                         marquee(ui, song_id.with("title"), room, |ui| {
-                            let title = egui::RichText::new(&self.songs[i].name).size(16.0).strong();
+                            let title = egui::RichText::new(&self.songs[i].name).font(ui::strong(15.0));
                             if ui.link(title).on_hover_text("Show this song in its album").clicked() { self.show_song(i); }
                         });
                         marquee(ui, song_id.with("artists"), room, |ui| {
@@ -3020,38 +3214,43 @@ impl eframe::App for App {
                             for (n, name) in artists.iter().enumerate() {
                                 if n > 0 { ui.label(", "); }
                                 let shown = if name.is_empty() { "Unknown artist" } else { name.as_str() };
-                                if ui.link(shown).on_hover_text("Show all songs by this artist").clicked() {
+                                if ui.link(egui::RichText::new(shown).color(ui.visuals().text_color())).on_hover_text("Show all songs by this artist").clicked() {
                                     self.search.clear();
                                     self.view = View::Artist(name.clone());
                                 }
                             }
                         });
                     });
+                    ui.vertical(|ui| {
+                        let heart = if liked { Icon::HeartFill } else { Icon::Heart };
+                        if ui::icon_button(ui, heart, 32.0, liked).on_hover_text(if liked { "Liked" } else { "Like this song" }).clicked() { self.toggle_like(i); }
+                    });
                 });
 
                 // middle: buttons, with the progress bar under them
                 cols[1].vertical_centered(|ui| {
-                    ui.add_space(4.0);
+                    ui.add_space(7.0);
                     let songs = if self.now.is_some() { self.queue.len() } else { self.visible().len() };
-                    ui.horizontal(|ui| {
+                    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 44.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.add_space(((ui.available_width() - self.controls_w) / 2.0).max(0.0));
                         let x0 = ui.cursor().left();
-                        if songs > 1 { ui.toggle_value(&mut self.shuffle, "Shuffle"); }
-                        if ui.button("Previous").clicked() { self.step(false); }
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if songs > 1 && ui::icon_button(ui, Icon::Shuffle, 34.0, self.shuffle).on_hover_text("Shuffle").clicked() { self.shuffle = !self.shuffle; }
+                        if ui::icon_button(ui, Icon::Prev, 34.0, false).on_hover_text("Previous").clicked() { self.step(false); }
                         let playing = self.sink.as_ref().is_some_and(|s| !s.is_paused());
-                        let back = ui.button("⏪ 5s").on_hover_text("Hold to rewind faster");
+                        let back = ui::icon_button(ui, Icon::Back, 34.0, false).on_hover_text("Back 5 seconds. Hold to rewind faster");
                         if back.clicked() && !self.scanned { self.skip(-5.0); }
                         if back.is_pointer_button_down_on() { button_dir = Some(-1.0); }
-                        let icon = if playing { &self.look.pause_icon } else { &self.look.play_icon };
-                        let label = egui::RichText::new(icon).size(18.0).color(egui::Color32::BLACK);
-                        let round = egui::Button::new(label).min_size(egui::vec2(38.0, 38.0)).fill(accent_of(self.colours)).rounding(19.0);
-                        if ui.add(round).on_hover_text(if playing { "Pause" } else { "Play" }).clicked() { self.play_pause(); }
-                        let forward = ui.button("5s ⏩").on_hover_text("Hold to fast forward");
+                        let default = Look::default();
+                        let custom = if playing && self.look.pause_icon != default.pause_icon { Some(self.look.pause_icon.as_str()) }
+                            else if !playing && self.look.play_icon != default.play_icon { Some(self.look.play_icon.as_str()) } else { None };
+                        if ui::play_button(ui, playing, 44.0, custom).on_hover_text(if playing { "Pause" } else { "Play" }).clicked() { self.play_pause(); }
+                        let forward = ui::icon_button(ui, Icon::Forward, 34.0, false).on_hover_text("Forward 5 seconds. Hold to fast forward");
                         if forward.clicked() && !self.scanned { self.skip(5.0); }
                         if forward.is_pointer_button_down_on() { button_dir = Some(1.0); }
-                        if ui.button("Stop").clicked() { self.sink = None; }
-                        if ui.button("Next").clicked() { self.step(true); }
-                        if songs > 1 { ui.toggle_value(&mut self.repeat, "Repeat"); }
+                        if ui::icon_button(ui, Icon::Next, 34.0, false).on_hover_text("Next").clicked() { self.step(true); }
+                        if songs > 1 && ui::icon_button(ui, Icon::Repeat, 34.0, self.repeat).on_hover_text("Repeat").clicked() { self.repeat = !self.repeat; }
+                        if ui::icon_button(ui, Icon::Stop, 34.0, false).on_hover_text("Stop").clicked() { self.sink = None; }
                         self.controls_w = ui.cursor().left() - x0;
                     });
                     self.progress(ui);
@@ -3060,15 +3259,22 @@ impl eframe::App for App {
 
                 // right: volume and speed
                 cols[2].vertical(|ui| {
-                    ui.add_space(16.0);
-                    ui.horizontal(|ui| {
+                    ui.add_space(7.0);
+                    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 44.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.add_space((ui.available_width() - self.right_w).max(0.0));
                         let x0 = ui.cursor().left();
-                        ui.label("Volume");
-                        if ui.add(egui::Slider::new(&mut self.volume, 0.0..=1.0).show_value(false)).changed() {
+                        let (spot, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
+                        ui::paint(ui.painter(), spot, Icon::Volume, ui.visuals().text_color());
+                        let volume = ui.scope(|ui| {
+                            ui::slim_slider(ui, 4.0);
+                            ui.spacing_mut().slider_width = 110.0;
+                            ui.add(egui::Slider::new(&mut self.volume, 0.0..=1.0).show_value(false)).on_hover_text("Volume")
+                        }).inner;
+                        if volume.changed() {
                             if let Some(s) = &self.sink { s.set_volume(self.volume); }
                         }
-                        egui::ComboBox::from_id_source("speed").selected_text(format!("{}x", self.speed)).show_ui(ui, |ui| {
+                        ui::quiet_buttons(ui);
+                        egui::ComboBox::from_id_source("speed").width(58.0).selected_text(format!("{}x", self.speed)).show_ui(ui, |ui| {
                             for x in [0.25_f32, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 5.0] {
                                 if ui.selectable_value(&mut self.speed, x, format!("{x}x")).clicked() {
                                     if let Some(s) = &self.sink { s.set_speed(x); }
@@ -3079,7 +3285,7 @@ impl eframe::App for App {
                     });
                 });
             }
-            ui.add_space(8.0);
+            });
         });
 
         // let go of the media key = no more events, so scanning stops
@@ -3087,36 +3293,46 @@ impl eframe::App for App {
         let media_dir = self.media_hold.and_then(|(dir, _, held)| held.then_some(dir));
         self.scan_step(ctx, key_dir.or(button_dir).or(media_dir), key_dir.is_some());
 
-        egui::SidePanel::left("folders").show(ctx, |ui| {
+        egui::SidePanel::left("folders")
+            .frame(egui::Frame::none().fill(ground).inner_margin(egui::Margin { left: 8.0, right: 0.0, top: 0.0, bottom: 0.0 }))
+            .show_separator_line(false)
+            .default_width(250.0)
+            .width_range(210.0..=340.0)
+            .show(ctx, |ui| {
+            ui::glass_panel(ui, ctx, 10.0, |ui| {
+            ui.set_min_height(ui.available_height());
             egui::ScrollArea::vertical().show(ui, |ui| {
-                // your picks, the one Spotify puts at the top of its sidebar
-                ui.selectable_value(&mut self.view, View::Suggestions, "Made For You");
-                ui.selectable_value(&mut self.view, View::All, "Home");
-                ui.separator();
-                ui.selectable_value(&mut self.view, View::Liked, "Liked songs");
-                ui.selectable_value(&mut self.view, View::Recent, "Recently played");
-                ui.selectable_value(&mut self.view, View::RecentAlbums, "Recent albums");
-                ui.selectable_value(&mut self.view, View::Most, "Most played");
-                ui.selectable_value(&mut self.view, View::Albums, "Albums");
-                ui.selectable_value(&mut self.view, View::Artists, "Artists");
-                ui.separator();
-                let clips = self.clips.len();
-                ui.selectable_value(&mut self.view, View::Videos, if clips > 0 { format!("Music videos ({clips})") } else { "Music videos".into() });
-                // a page you're on stays reachable, even once the last song is fixed
-                if let Some(n) = self.untagged.or((self.view == View::Missing).then_some(0)) {
-                    let text = if n == 0 { "✓ All songs tagged".to_string() } else { format!("⚠ {n} missing tags") };
-                    ui.selectable_value(&mut self.view, View::Missing, text);
+                let mut go = None;
+                ui::section(ui, "Discover");
+                for (view, icon, label) in [(View::All, Icon::Home, "Home"), (View::Suggestions, Icon::Sparkle, "Made For You"), (View::Visualizer, Icon::Wave, "Visualizer")] {
+                    if ui::nav(ui, icon, label, self.view == view).clicked() { go = Some(view); }
                 }
-                ui.separator();
+                ui::section(ui, "Library");
+                for (view, icon, label) in [
+                    (View::Liked, Icon::Heart, "Liked songs"), (View::Recent, Icon::Clock, "Recently played"),
+                    (View::RecentAlbums, Icon::Disc, "Recent albums"), (View::Most, Icon::Chart, "Most played"),
+                    (View::Albums, Icon::Stack, "Albums"), (View::Artists, Icon::Person, "Artists"),
+                ] {
+                    if ui::nav(ui, icon, label, self.view == view).clicked() { go = Some(view); }
+                }
+                let clips = self.clips.len();
+                let videos = if clips > 0 { format!("Music videos  {clips}") } else { "Music videos".into() };
+                if ui::nav(ui, Icon::Film, &videos, self.view == View::Videos).clicked() { go = Some(View::Videos); }
+                if let Some(n) = self.untagged.or((self.view == View::Missing).then_some(0)) {
+                    let (icon, text) = if n == 0 { (Icon::Check, "All songs tagged".to_string()) } else { (Icon::Warn, format!("{n} missing tags")) };
+                    if ui::nav(ui, icon, &text, self.view == View::Missing).clicked() { go = Some(View::Missing); }
+                }
                 let folders: BTreeSet<&String> = self.songs.iter().map(|s| &s.folder).collect();
+                if !folders.is_empty() || !self.past_years.is_empty() { ui::section(ui, "On the card"); }
                 for f in folders {
-                    ui.selectable_value(&mut self.view, View::Folder(f.clone()), f);
+                    let shown = if f.is_empty() { "Card" } else { f.as_str() };
+                    if ui::nav(ui, Icon::Folder, shown, self.view == View::Folder(f.clone())).clicked() { go = Some(View::Folder(f.clone())); }
                 }
                 for &year in &self.past_years {
-                    ui.selectable_value(&mut self.view, View::Wrapped(year), format!("🎁 Wrapped {year}"));
+                    if ui::nav(ui, Icon::Gift, &format!("Wrapped {year}"), self.view == View::Wrapped(year)).clicked() { go = Some(View::Wrapped(year)); }
                 }
-                ui.separator();
-                ui.strong("Playlists");
+                if let Some(view) = go { self.view = view; }
+                ui::section(ui, "Your playlists");
                 // each playlist shows its own icon, or a tile of its initials
                 let names = self.playlist_names();
                 let mut edges = Vec::new(); // where each playlist row sits, for dropping
@@ -3130,7 +3346,9 @@ impl eframe::App for App {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         // hold this handle and drag the playlist to its new place
                         ui.dnd_drag_source(egui::Id::new(("playlist_handle", &name)), PlaylistDrag(at), |ui| {
-                            ui.add_sized([16.0, 22.0], egui::Label::new("☰").selectable(false)).on_hover_text("Drag to move this playlist");
+                            let (spot, grip) = ui.allocate_exact_size(egui::vec2(16.0, 22.0), egui::Sense::hover());
+                            ui::paint(ui.painter(), egui::Rect::from_center_size(spot.center(), egui::vec2(14.0, 14.0)), Icon::Grip, ui.visuals().weak_text_color());
+                            grip.on_hover_text("Drag to move this playlist");
                         });
                         match &icon {
                             Some(t) => { ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), egui::vec2(22.0, 22.0))).rounding(4.0)); }
@@ -3193,8 +3411,15 @@ impl eframe::App for App {
                 }
                 if let Some((old, new)) = done_rename { self.rename_playlist(&old, &new); }
                 if let Some(name) = delete { self.delete_playlist(&name); }
-                ui.add(egui::TextEdit::singleline(&mut self.new_name).id(egui::Id::new("new_playlist")).hint_text("Name").desired_width(120.0));
-                if ui.button("Create playlist").clicked() && !self.songs.is_empty() {
+                ui.add_space(6.0);
+                let create = ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.add(egui::TextEdit::singleline(&mut self.new_name).id(egui::Id::new("new_playlist")).hint_text("New playlist")
+                        .margin(egui::vec2(10.0, 7.0)).desired_width((ui.available_width() - 44.0).max(80.0)));
+                    ui::icon_button(ui, Icon::Plus, 30.0, false).on_hover_text("Create playlist").clicked()
+                }).inner;
+                let entered = ctx.memory(|m| m.has_focus(egui::Id::new("new_playlist"))) && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+                if (create || entered) && !self.songs.is_empty() {
                     let name = self.new_name.trim().replace('\t', " ");
                     if !name.is_empty() {
                         self.playlists.entry(name.clone()).or_default();
@@ -3205,9 +3430,271 @@ impl eframe::App for App {
                     }
                 }
             });
+            });
         });
 
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().fill(ground).inner_margin(egui::Margin { left: 0.0, right: 8.0, top: 0.0, bottom: 0.0 }))
+            .show(ctx, |ui| {
+            ui::glass_panel(ui, ctx, 18.0, |ui| {
+            ui.set_min_size(ui.available_size());
+            self.main_page(ui, ctx);
+            });
+        });
+
+        for action in actions { self.act(ctx, action); }
+        ctx.request_repaint_after(Duration::from_millis(250));
+    }
+}
+
+impl App {
+    fn act(&mut self, ctx: &egui::Context, action: chrome::Action) {
+        use chrome::{Action as A, Page};
+        let volume = |app: &mut App, by: f32| {
+            app.volume = (app.volume + by).clamp(0.0, 1.0);
+            if let Some(s) = &app.sink { s.set_volume(app.volume); }
+        };
+        match action {
+            A::OpenCard => self.pick_card(),
+            A::Refresh => self.refresh(),
+            A::Appearance => self.show_colours = true,
+            A::NewPlaylist => ctx.memory_mut(|m| m.request_focus(egui::Id::new("new_playlist"))),
+            A::PlayPause => self.play_pause(),
+            A::Stop => self.sink = None,
+            A::Next => self.step(true),
+            A::Previous => self.step(false),
+            A::Forward => self.skip(5.0),
+            A::Back => self.skip(-5.0),
+            A::Shuffle => self.shuffle = !self.shuffle,
+            A::Repeat => self.repeat = !self.repeat,
+            A::VolumeUp => volume(self, 0.1),
+            A::VolumeDown => volume(self, -0.1),
+            A::Go(page) => {
+                self.search.clear();
+                self.view = match page {
+                    Page::Home => View::All, Page::ForYou => View::Suggestions, Page::Visualizer => View::Visualizer,
+                    Page::Liked => View::Liked, Page::Recent => View::Recent, Page::Albums => View::Albums,
+                    Page::Artists => View::Artists, Page::Videos => View::Videos,
+                };
+            }
+            A::About => self.show_about = true,
+            A::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            A::Minimize => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
+            A::Zoom => {
+                let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+            }
+            A::Fullscreen => {
+                let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+            }
+        }
+    }
+
+    fn play_list(&mut self, list: Vec<usize>, shuffled: bool) {
+        if list.is_empty() { return; }
+        let n = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos()) as usize;
+        let first = if shuffled { list[n / 1000 % list.len()] } else { list[0] };
+        self.shuffle = shuffled;
+        self.queue = list;
+        self.play(first);
+    }
+
+    fn visualizer_page(&mut self, ui: &mut egui::Ui) {
+        let count = visualizer::NAMES.len();
+        let mut chosen = self.visual.current;
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Visualizer").font(ui::strong(22.0)).color(ui.visuals().strong_text_color()));
+            ui.add_space(12.0);
+            if ui::icon_button(ui, Icon::ChevronLeft, 32.0, false).on_hover_text("Previous visualizer").clicked() { chosen = (chosen + count - 1) % count; }
+            egui::ComboBox::from_id_source("visualizer_pick").width(190.0)
+                .selected_text(format!("{:02}  {}", chosen + 1, visualizer::NAMES[chosen]))
+                .show_ui(ui, |ui| {
+                    for (n, name) in visualizer::NAMES.iter().enumerate() {
+                        ui.selectable_value(&mut chosen, n, format!("{:02}  {name}", n + 1));
+                    }
+                });
+            if ui::icon_button(ui, Icon::ChevronRight, 32.0, false).on_hover_text("Next visualizer").clicked() { chosen = (chosen + 1) % count; }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let playing = self.sink.as_ref().is_some_and(|s| !s.is_paused());
+                let words = match self.now {
+                    Some(i) if playing => format!("Reacting to {}", self.songs[i].name),
+                    Some(_) => "Paused".to_string(),
+                    None => "Play a song and it moves with the music".to_string(),
+                };
+                ui.label(egui::RichText::new(words).color(ui.visuals().weak_text_color()));
+            });
+        });
+        if ui.input(|i| i.key_pressed(egui::Key::PageDown)) { chosen = (chosen + 1) % count; }
+        if ui.input(|i| i.key_pressed(egui::Key::PageUp)) { chosen = (chosen + count - 1) % count; }
+        if chosen != self.visual.current {
+            self.visual.current = chosen;
+            self.prefs.visualizer = chosen;
+            self.save_prefs();
+        }
+        ui.add_space(8.0);
+        let (rect, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 14.0, egui::Color32::BLACK);
+        let tap = self.tap.clone();
+        self.visual.show(ui, rect.shrink(1.0), &tap);
+        if let Some(problem) = self.visual.failed() {
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, format!("This visualizer couldn't start: {problem}"), egui::FontId::proportional(14.0), egui::Color32::WHITE);
+        }
+    }
+
+    fn album_carousel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, picks: &[AlbumId]) -> Option<AlbumId> {
+        let count = picks.len();
+        let at_id = egui::Id::new("home_carousel_at");
+        let mut target = ctx.data(|d| d.get_temp::<i64>(at_id)).unwrap_or(0);
+        let pos = ctx.animate_value_with_time(at_id.with("pos"), target as f32, 0.28);
+        let at = target.rem_euclid(count as i64) as usize;
+        let spread = |k: usize| -> f32 {
+            let n = count as f32;
+            let d = (k as f32 - pos).rem_euclid(n);
+            if count > 2 && d > n / 2.0 { d - n } else { d.min(n - 1.0) }
+        };
+        let width = ui.available_width();
+        let (area, _) = ui.allocate_exact_size(egui::vec2(width, 250.0), egui::Sense::hover());
+        let centre = egui::pos2(area.center().x, area.top() + 104.0);
+        let mut open = None;
+        let mut order: Vec<usize> = (0..count).collect();
+        order.sort_by(|a, b| spread(*b).abs().total_cmp(&spread(*a).abs()));
+        for k in order {
+            let offset = spread(k);
+            if offset.abs() > 2.6 { continue; }
+            let near = 1.0 - (offset.abs() / 2.6);
+            let side = 200.0 * (0.62 + 0.38 * near);
+            let x = centre.x + offset * 172.0;
+            let card = egui::Rect::from_center_size(egui::pos2(x, centre.y), egui::vec2(side, side));
+            if card.right() < area.left() || card.left() > area.right() { continue; }
+            let tint = egui::Color32::from_white_alpha((90.0 + 165.0 * near) as u8);
+            let id = &picks[k];
+            match self.texture(ctx, self.album_art(id)) {
+                Some(t) => egui::Image::new(egui::load::SizedTexture::new(t.id(), card.size())).rounding(16.0).tint(tint).paint_at(ui, card),
+                None => {
+                    ui.painter().rect_filled(card, 16.0, ui.visuals().widgets.inactive.weak_bg_fill.gamma_multiply(0.4 + 0.6 * near));
+                    ui.painter().text(card.center(), egui::Align2::CENTER_CENTER, "♪", egui::FontId::proportional(side * 0.3), ui.visuals().weak_text_color());
+                }
+            }
+            if offset.abs() < 0.5 {
+                ui.painter().rect_stroke(card, 16.0, egui::Stroke::new(1.0_f32, egui::Color32::from_white_alpha(40)));
+            }
+            let hit = ui.interact(card, egui::Id::new(("carousel_card", k)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if hit.clicked() {
+                if k == at { open = Some(id.clone()); } else { target += offset.round() as i64; }
+            }
+        }
+        let current = &picks[at];
+        let title = if current.0.is_empty() { "Unknown album".to_string() } else { current.0.clone() };
+        let by = self.songs.iter().find(|s| &s.album == current).map(|s| s.artist.clone()).unwrap_or_default();
+        let strong = ui.visuals().strong_text_color();
+        let weak = ui.visuals().weak_text_color();
+        ui.painter().text(egui::pos2(centre.x, area.top() + 214.0), egui::Align2::CENTER_CENTER, title, ui::strong(15.0), strong);
+        ui.painter().text(egui::pos2(centre.x, area.top() + 234.0), egui::Align2::CENTER_CENTER, by, egui::FontId::proportional(12.5), weak);
+        let arrow = |ui: &mut egui::Ui, x: f32, icon: Icon, name: &str| {
+            let spot = egui::Rect::from_center_size(egui::pos2(x, centre.y), egui::vec2(38.0, 38.0));
+            let hit = ui.interact(spot, egui::Id::new(("carousel_arrow", name)), egui::Sense::click()).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let fill = if hit.hovered() { egui::Color32::from_black_alpha(170) } else { egui::Color32::from_black_alpha(110) };
+            ui.painter().circle(spot.center(), 19.0, fill, egui::Stroke::new(1.0_f32, egui::Color32::from_white_alpha(36)));
+            ui::paint(ui.painter(), spot.shrink(10.0), icon, egui::Color32::WHITE);
+            hit.clicked()
+        };
+        if count > 1 && arrow(ui, area.left() + 26.0, Icon::ChevronLeft, "Previous album") { target -= 1; }
+        if count > 1 && arrow(ui, area.right() - 26.0, Icon::ChevronRight, "Next album") { target += 1; }
+        let at = target.rem_euclid(count as i64) as usize;
+        let dots = count.min(12);
+        let start = centre.x - (dots as f32 - 1.0) * 7.0;
+        for d in 0..dots {
+            let on = d == at % dots;
+            let c = if on { ui.visuals().selection.bg_fill } else { egui::Color32::from_white_alpha(60) };
+            ui.painter().circle_filled(egui::pos2(start + d as f32 * 14.0, area.bottom() + 6.0), if on { 3.5 } else { 2.5 }, c);
+        }
+        ui.add_space(14.0);
+        ctx.data_mut(|d| d.insert_temp(at_id, target));
+        open
+    }
+
+    fn home_header(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let width = ui.available_width();
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 184.0), egui::Sense::hover());
+        let fade = if ui.visuals().dark_mode { 0.5 } else { 0.25 };
+        let hero = ui::palette(&self.theme).map_or([ui::BLUE, ui::VIOLET, ui::ACCENT], |p| p.hero);
+        ui::gradient(ui.painter(), rect, 18.0, hero, fade);
+        if width > 620.0 {
+            let mark = ui::brand_mark(ctx);
+            let tall = rect.height() - 34.0;
+            let spot = egui::Rect::from_center_size(rect.right_center() - egui::vec2(tall * 0.6 + 34.0, 0.0), egui::vec2(tall * 320.0 / 278.0, tall));
+            ui.painter().image(mark.id(), spot, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+        }
+        let name = self.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Your music".into());
+        let list = self.visible();
+        let albums = self.songs.iter().map(|s| &s.album).collect::<HashSet<_>>().len();
+        let mut child = ui.child_ui(rect.shrink2(egui::vec2(28.0, 24.0)), egui::Layout::top_down(egui::Align::Min));
+        let white = egui::Color32::WHITE;
+        child.label(egui::RichText::new("YOUR CARD").font(ui::strong(11.0)).color(white.gamma_multiply(0.8)).extra_letter_spacing(1.0));
+        child.label(egui::RichText::new(&name).font(ui::strong(36.0)).color(white));
+        let clips = self.clips.len();
+        let mut stats = format!("{} songs  ·  {albums} albums", self.songs.len());
+        if clips > 0 { stats += &format!("  ·  {clips} music video{}", if clips == 1 { "" } else { "s" }); }
+        child.label(egui::RichText::new(stats).color(white.gamma_multiply(0.85)));
+        child.add_space(10.0);
+        child.horizontal(|ui| {
+            if ui::pill(ui, Some(Icon::Play), "Play all", true).clicked() { self.play_list(list.clone(), false); }
+            if ui::pill(ui, Some(Icon::Shuffle), "Shuffle", false).clicked() { self.play_list(list.clone(), true); }
+        });
+        ui.add_space(16.0);
+
+        let mut picks: Vec<AlbumId> = Vec::new();
+        for key in &self.recent {
+            if let Some(song) = self.songs.iter().find(|s| &s.key == key) {
+                if !picks.contains(&song.album) { picks.push(song.album.clone()); }
+            }
+            if picks.len() >= 10 { break; }
+        }
+        let title = if picks.is_empty() { "Albums on this card" } else { "Recently played" };
+        if picks.is_empty() { picks = self.albums().into_iter().map(|(id, _, _)| id).take(10).collect(); }
+        if !picks.is_empty() {
+            ui.label(egui::RichText::new(title).font(ui::strong(18.0)).color(ui.visuals().strong_text_color()));
+            ui.add_space(4.0);
+            let mut open = None;
+            if self.prefs.carousel {
+                open = self.album_carousel(ui, ctx, &picks);
+            } else {
+            egui::ScrollArea::horizontal().id_source("home_albums").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 14.0;
+                    for id in &picks {
+                        let art = self.texture(ctx, self.album_art(id));
+                        let card = ui.vertical(|ui| {
+                            ui.set_width(132.0);
+                            let size = egui::vec2(132.0, 132.0);
+                            let cover = match &art {
+                                Some(t) => ui.add(egui::ImageButton::new(egui::Image::new(egui::load::SizedTexture::new(t.id(), size)).rounding(12.0)).frame(false)),
+                                None => ui.add_sized(size, egui::Button::new(egui::RichText::new("♪").size(32.0)).rounding(12.0)),
+                            };
+                            let shown = if id.0.is_empty() { "Unknown album" } else { id.0.as_str() };
+                            ui.add(egui::Label::new(egui::RichText::new(shown).font(ui::strong(13.5)).color(ui.visuals().strong_text_color())).truncate(true));
+                            let by = self.songs.iter().find(|s| &s.album == id).map(|s| s.artist.clone()).unwrap_or_default();
+                            ui.add(egui::Label::new(egui::RichText::new(by).size(12.5).color(ui.visuals().weak_text_color())).truncate(true));
+                            cover
+                        });
+                        if card.inner.on_hover_text("Open album").clicked() { open = Some(id.clone()); }
+                    }
+                });
+            });
+            }
+            if let Some(id) = open {
+                self.search.clear();
+                self.view = View::Album(id);
+            }
+            ui.add_space(10.0);
+        }
+        ui.label(egui::RichText::new("All songs").font(ui::strong(18.0)).color(ui.visuals().strong_text_color()));
+        ui.add_space(2.0);
+    }
+
+    fn main_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        {
             if self.missing {
                 let name = self.root.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 ui.vertical_centered(|ui| {
@@ -3232,6 +3719,10 @@ impl eframe::App for App {
             }
             if self.view == View::Videos {
                 self.videos_page(ui);
+                return;
+            }
+            if self.view == View::Visualizer {
+                self.visualizer_page(ui);
                 return;
             }
             if self.view == View::Missing {
@@ -3314,20 +3805,38 @@ impl eframe::App for App {
                 let album_key = self.album_key(&id);
                 let title = id.0.clone();
                 let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                if ui.button("✖ Close album").clicked() || escape { self.view = View::Albums; }
+                if ui::icon_button(ui, Icon::Close, 30.0, false).on_hover_text("Close album (Esc)").clicked() || escape { self.view = View::Albums; }
+                let songs: Vec<usize> = { let mut l = self.visible(); l.retain(|&i| self.songs[i].album == id); l };
+                let by = self.songs.iter().find(|s| s.album == id).map(|s| s.artist.clone()).unwrap_or_default();
                 ui.horizontal(|ui| {
-                    if let Some(t) = &art {
-                        ui.image(egui::load::SizedTexture::new(t.id(), egui::vec2(128.0, 128.0)));
+                    let size = egui::vec2(168.0, 168.0);
+                    match &art {
+                        Some(t) => { ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), size)).rounding(14.0)); }
+                        None => { ui.add_sized(size, egui::Button::new(egui::RichText::new("♪").size(40.0)).rounding(14.0)); }
                     }
-                    ui.heading(title);
-                    if let Some(l) = self.labels.get(&album_key) { badge(ui, l); }
-                    ui.menu_button("•••", |ui| {
-                        self.label_menu(ui, album_key.clone(), true);
-                        ui.separator();
-                        self.genre_menu(ui, album_key.clone());
+                    ui.add_space(10.0);
+                    ui.vertical(|ui| {
+                        ui.add_space(14.0);
+                        ui.label(egui::RichText::new("ALBUM").font(ui::strong(11.0)).color(ui.visuals().weak_text_color()).extra_letter_spacing(1.0));
+                        ui.label(egui::RichText::new(if title.is_empty() { "Unknown album" } else { title.as_str() }).font(ui::strong(34.0)).color(ui.visuals().strong_text_color()));
+                        let mut line = format!("{}  ·  {} song{}", if by.is_empty() { "Unknown artist" } else { by.as_str() }, songs.len(), if songs.len() == 1 { "" } else { "s" });
+                        if let Some(g) = self.genres.get(&album_key) { line += &format!("  ·  {g}"); }
+                        ui.label(egui::RichText::new(line).color(ui.visuals().weak_text_color()));
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if ui::pill(ui, Some(Icon::Play), "Play", true).clicked() { self.play_list(songs.clone(), false); }
+                            if ui::pill(ui, Some(Icon::Shuffle), "Shuffle", false).clicked() { self.play_list(songs.clone(), true); }
+                            if let Some(l) = self.labels.get(&album_key) { badge(ui, l); }
+                            ui::quiet_buttons(ui);
+                            ui.menu_button(egui::RichText::new("•••").size(16.0), |ui| {
+                                self.label_menu(ui, album_key.clone(), true);
+                                ui.separator();
+                                self.genre_menu(ui, album_key.clone());
+                            }).response.on_hover_text("Rating and genre");
+                        });
                     });
-                    if let Some(g) = self.genres.get(&album_key) { ui.label(g); }
                 });
+                ui.add_space(8.0);
                 // an album whose files carry more than one picture, so it is clear why its
                 // songs look different from each other and where each picture comes from
                 let arts = self.album_arts(&id);
@@ -3349,29 +3858,49 @@ impl eframe::App for App {
             }
             if self.view == View::Recent { ui.heading("Recently played"); }
             if self.view == View::Most { ui.heading("Most played"); }
-            if self.view == View::All { ui.heading("Home"); }
+            if self.view == View::All { self.home_header(ui, ctx); }
             if self.view == View::Suggestions {
                 self.suggestions_page(ui, ctx);
                 return;
             }
             let list = self.visible();
             self.song_rows(ui, ctx, list);
-        });
-
-        // keep checking for the end of a song even when the mouse is still
-        ctx.request_repaint_after(Duration::from_millis(250));
+        }
     }
 }
 
+fn app_icon() -> egui::IconData {
+    image::load_from_memory(include_bytes!("../assets/icon/cardify-256.png"))
+        .map(|picture| {
+            let picture = picture.into_rgba8();
+            let (width, height) = picture.dimensions();
+            egui::IconData { rgba: picture.into_raw(), width, height }
+        })
+        .unwrap_or_default()
+}
+
 fn main() -> eframe::Result<()> {
-    // an empty icon stops eframe replacing the app's Dock icon with its own
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_icon(egui::IconData::default()),
+        viewport: egui::ViewportBuilder::default().with_icon(app_icon()).with_app_id("cardify").with_title("Cardify")
+            .with_inner_size([1280.0, 820.0]).with_min_inner_size([760.0, 520.0])
+            .with_decorations(!chrome::uses_own_frame(load_prefs().desktop_frame)),
         ..Default::default()
     };
     eframe::run_native("Cardify", options, Box::new(|cc| {
+        ui::install_fonts(&cc.egui_ctx);
+        chrome::install_native_menu(cc.egui_ctx.clone());
         let mut app = App::new();
-        app.connect_media_keys(cc.egui_ctx.clone());
+        #[cfg(windows)]
+        let hwnd = {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            cc.window_handle().ok().and_then(|handle| match handle.as_raw() {
+                RawWindowHandle::Win32(window) => Some(window.hwnd.get() as *mut std::ffi::c_void),
+                _ => None,
+            })
+        };
+        #[cfg(not(windows))]
+        let hwnd = None;
+        app.connect_media_keys(cc.egui_ctx.clone(), hwnd);
         if let Some(zoom) = fs::read_to_string(zoom_file()).ok().and_then(|z| z.trim().parse::<f32>().ok()) {
             cc.egui_ctx.set_zoom_factor(zoom.clamp(0.5, 3.0));
         }
