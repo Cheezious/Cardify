@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod spotify;
 mod video;
+mod glass;
 use eframe::egui;
 use lofty::prelude::*;
 use chrono::Datelike;
@@ -270,7 +271,7 @@ const GENRES: &[&str] = &[
     "Soundtrack", "Instrumental", "Experimental",
 ];
 
-const THEMES: [&str; 7] = ["Spotify", "Dark", "Light", "Midnight", "Forest", "Rose", "Custom"];
+const THEMES: [&str; 8] = ["Liquid Glass", "Spotify", "Dark", "Light", "Midnight", "Forest", "Rose", "Custom"];
 
 // Mac and Linux use HOME, Windows uses USERPROFILE
 fn home() -> PathBuf {
@@ -404,6 +405,7 @@ fn spotify() -> egui::Visuals {
 fn visuals(name: &str) -> egui::Visuals {
     use egui::Color32 as C;
     if name == "Spotify" { return spotify(); }
+    if name == glass::NAME { return glass::visuals(); }
     let (mut v, colors) = match name {
         "Light" => return egui::Visuals::light(),
         "Midnight" => (egui::Visuals::dark(), Some((C::from_rgb(16, 20, 44), C::from_rgb(70, 90, 190)))),
@@ -2783,6 +2785,11 @@ impl App {
 }
 
 impl eframe::App for App {
+    // see-through only when there is real glass behind the window to show
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        if self.theme == glass::NAME && glass::installed() { [0.0; 4] } else { [0.07, 0.08, 0.11, 1.0] }
+    }
+
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         if self.sink.as_ref().is_some_and(|s| s.empty()) {
             // a number-key jump that made the song end at once ran past the real end of the file
@@ -2918,7 +2925,15 @@ impl eframe::App for App {
         }
         self.track_listening();
         self.refresh_suggestions();
-        egui::TopBottomPanel::top("top").show(ctx, |ui| {
+        let glassy = self.theme == glass::NAME;
+        if glassy { glass::install(); }
+        let style = ctx.style();
+        let (bar, main) = if glassy {
+            (glass::pane(), glass::pane())
+        } else {
+            (egui::Frame::side_top_panel(&style), egui::Frame::central_panel(&style))
+        };
+        egui::TopBottomPanel::top("top").frame(bar).show_separator_line(!glassy).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 let title = egui::RichText::new("Cardify").size(22.0).strong().color(accent_of(self.colours));
                 ui.label(title);
@@ -2965,7 +2980,7 @@ impl eframe::App for App {
             });
         });
 
-        egui::TopBottomPanel::bottom("player").show(ctx, |ui| {
+        egui::TopBottomPanel::bottom("player").frame(bar).show_separator_line(!glassy).show(ctx, |ui| {
             ui.add_space(6.0);
             let now_song = self.now;
             let cover_art = now_song.and_then(|i| {
@@ -3087,7 +3102,7 @@ impl eframe::App for App {
         let media_dir = self.media_hold.and_then(|(dir, _, held)| held.then_some(dir));
         self.scan_step(ctx, key_dir.or(button_dir).or(media_dir), key_dir.is_some());
 
-        egui::SidePanel::left("folders").show(ctx, |ui| {
+        egui::SidePanel::left("folders").frame(bar).show_separator_line(!glassy).show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 // your picks, the one Spotify puts at the top of its sidebar
                 ui.selectable_value(&mut self.view, View::Suggestions, "Made For You");
@@ -3207,7 +3222,7 @@ impl eframe::App for App {
             });
         });
 
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().frame(main).show(ctx, |ui| {
             if self.missing {
                 let name = self.root.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 ui.vertical_centered(|ui| {
@@ -3366,7 +3381,8 @@ impl eframe::App for App {
 fn main() -> eframe::Result<()> {
     // an empty icon stops eframe replacing the app's Dock icon with its own
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_icon(egui::IconData::default()),
+        viewport: egui::ViewportBuilder::default().with_icon(egui::IconData::default())
+            .with_transparent(cfg!(target_os = "macos")),
         ..Default::default()
     };
     eframe::run_native("Cardify", options, Box::new(|cc| {

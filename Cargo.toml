@@ -14,3 +14,8 @@ image = { version = "0.24", default-features = false, features = ["jpeg", "png"]
 lofty = "0.21"
 # reading a Spotify playlist's public page and downloading its cover
 ureq = { version = "2.12", default-features = false, features = ["tls", "gzip"] }
+
+# Apple's Liquid Glass (macOS 26 and later)
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
