@@ -1,7 +1,7 @@
 name: Release
 
 # Builds the app for macOS (Apple silicon) and Windows, then publishes both
-# zips on a release for the tag. Either push a tag (git push origin v0.1.0),
+# zips on a release for the tag. Either push a tag (git push origin v0.1.1),
 # or run this from the Actions tab and give it the tag to publish: the release
 # makes the tag at the commit it was built from.
 on:
@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: The tag to publish, e.g. v0.1.0 (made at this commit if it isn't there yet)
+        description: The tag to publish, e.g. v0.1.1 (made at this commit if it isn't there yet)
         required: true
 
 permissions:
