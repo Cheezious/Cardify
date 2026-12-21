@@ -1,27 +1,34 @@
-Cardify plays the music on a music card (the kind with a microSD card in it).
+Cardify plays the music on a music card (the kind with a microSD card in it), or any music folder.
 
-**What's new in 0.1.0**
+**What's new in 0.2.0**
 
-- **Playlists you can rearrange.** Each playlist in the sidebar has a ☰ handle: drag it up or down, or pick the playlist and press ↑ / ↓. Right-click one to open, rename, move or delete it, and names are edited right there in the list. The order is saved on the card as `playlist-order.txt`, so it comes back with the same card.
-- **Renamed to Cardify.** The app, its bundle and its window title are Cardify now. Your theme, remembered card and Spotify sign-in carry over.
-- Percent-escapes in Spotify playlist links are decoded byte by byte, so a title with an accent no longer breaks.
-- Jumping with the number keys, or by dragging the progress bar, lands where you asked at any playback speed. It used to run past the end of the song and bounce back at 1.25x and faster.
+- **A new look.** Studio (black, violet and green, with a green accent) is the default for a new install, beside Aurora, Ember and the classic themes. Panels are liquid glass over a blurred background: the theme's gradient, the playing song's album art, or your own picture. Appearance (the gear) sets the theme, the accent colour, the background, glass, blur and dim.
+- **Visualizer.** 26 visualizers driven by the song that is playing.
+- **Music videos play properly.** At their own size, frame rate and orientation, in step with their sound, through Cardify's own LGPL FFmpeg, which every package now carries.
+- **Real installers and menus.** A .dmg, a Windows setup and .msi, a .deb and an AppImage, plus portable builds for Windows and Linux. The menus are in the macOS menu bar, and in Cardify's own title bar on Windows and Linux.
+- Linux no longer crashes when playing a song on a desktop without a session D-Bus. Media keys work on Windows.
 
-**Downloads**
+**Which file is for my computer?**
 
-- `Cardify-0.1.0-macos-arm64.zip` — macOS on Apple silicon. Unzip, then drag `Cardify.app` into Applications.
-- `Cardify-0.1.0-windows-x64.zip` — Windows 10 or 11 on a 64-bit PC. Unzip and run `cardify.exe`.
+| Your computer | File |
+| --- | --- |
+| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.0-macos-arm64.dmg` |
+| Windows PC | `Cardify_0.2.0_x64-setup.exe` (or the `.msi`) |
+| Windows PC, nothing installed | `Cardify-0.2.0-windows-x64-portable.zip` |
+| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.0_amd64.deb` |
+| Linux PC (most others) | `cardify_0.2.0_x86_64.AppImage` |
+| Linux PC, nothing installed | `Cardify-0.2.0-linux-x64.tar.gz` |
 
-The macOS app is signed ad-hoc, not notarised, so the first time macOS will say it can't be checked: right-click the app, choose **Open**, then **Open** again. If you prefer the command line, `xattr -dr com.apple.quarantine /Applications/Cardify.app`.
-
-The Windows build is unsigned too, so SmartScreen may say "Windows protected your PC": choose **More info**, then **Run anyway**.
-
-**You need a card.** Plug the music card in, then open the card from the app (it remembers the last one). Songs are read from the card's files, tags and covers included. Music videos are played by `ffmpeg`: put `ffmpeg` (or `ffmpeg.exe` on Windows) beside the app, or install it.
-
-**Building it yourself**
+**The first time on a Mac.** Cardify is signed ad hoc, not by Apple, so macOS may say it "can't be opened" or "is damaged". After dragging it to Applications, paste this into Terminal once:
 
 ```sh
-cargo run --release      # straight from the source
-bash make-app.sh         # macOS: builds Cardify.app next to the script
-cargo build --release    # Windows: target/release/cardify.exe
+xattr -dr com.apple.quarantine /Applications/Cardify.app
 ```
+
+Or right-click the app, choose **Open**, then **Open** again (macOS 15 and later: System Settings > Privacy & Security > **Open Anyway**). Click **Allow** when it asks to read files on a removable volume.
+
+**The first time on Windows.** SmartScreen may say "Windows protected your PC": choose **More info**, then **Run anyway**.
+
+**FFmpeg.** Music videos are played by FFmpeg, built LGPL-2.1-or-later from the source attached here (`ffmpeg-<version>.tar.xz`), with its licence in `FFmpeg-LGPL-2.1.txt` and beside the programs in every package. `SHA256SUMS.txt` lists every file's checksum.
+
+**Building it yourself:** `./cardify_oc_install`, then `./build_app` (on Windows `cardify_oc_install.bat` and `build_app.bat`). See the README.
