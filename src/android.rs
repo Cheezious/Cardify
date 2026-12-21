@@ -126,7 +126,26 @@ pub fn folder_window(ctx: &egui::Context) -> Option<PathBuf> {
 }
 
 fn sdk_version(env: &mut jni::JNIEnv) -> i32 {
-    env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I").and_then(|v| v.i()).unwrap_or(26)
+    let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I").and_then(|v| v.i());
+    clear_java_error(env);
+    sdk.unwrap_or(26)
+}
+
+fn clear_java_error(env: &mut jni::JNIEnv) {
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_describe();
+        let _ = env.exception_clear();
+    }
+}
+
+fn logcat(priority: i32, text: &str) {
+    #[link(name = "log")]
+    extern "C" {
+        fn __android_log_write(prio: i32, tag: *const std::os::raw::c_char, text: *const std::os::raw::c_char) -> i32;
+    }
+    let tag = std::ffi::CString::new("Cardify").unwrap_or_default();
+    let text = std::ffi::CString::new(text.replace('\0', " ")).unwrap_or_default();
+    unsafe { __android_log_write(priority, tag.as_ptr(), text.as_ptr()); }
 }
 
 fn ask_for_music(app: &AndroidApp) -> Result<(), jni::errors::Error> {
@@ -143,14 +162,17 @@ fn ask_for_music(app: &AndroidApp) -> Result<(), jni::errors::Error> {
         let text = env.new_string(name)?;
         env.set_object_array_element(&list, n as i32, text)?;
     }
-    env.call_method(&activity, "requestPermissions", "([Ljava/lang/String;I)V", &[(&list).into(), 1.into()])?;
-    Ok(())
+    let asked = env.call_method(&activity, "requestPermissions", "([Ljava/lang/String;I)V", &[(&list).into(), 1.into()]);
+    clear_java_error(&mut env);
+    asked.map(|_| ())
 }
 
 #[no_mangle]
 fn android_main(app: AndroidApp) {
+    std::panic::set_hook(Box::new(|info| logcat(6, &format!("Cardify stopped: {info}"))));
+    logcat(4, "Cardify starting");
     if let Some(dir) = app.internal_data_path() { std::env::set_var("HOME", dir); }
-    let _ = ask_for_music(&app);
+    if let Err(e) = ask_for_music(&app) { logcat(5, &format!("Couldn't ask for the music permission: {e}")); }
     let options = eframe::NativeOptions {
         event_loop_builder: Some(Box::new(move |builder| {
             use winit::platform::android::EventLoopBuilderExtAndroid;
@@ -160,11 +182,12 @@ fn android_main(app: AndroidApp) {
         ..Default::default()
     };
     let _ = load_prefs();
-    let _ = eframe::run_native("Cardify", options, Box::new(|cc| {
+    let started = eframe::run_native("Cardify", options, Box::new(|cc| {
         ui::install_fonts(&cc.egui_ctx);
         chrome::install_native_menu(cc.egui_ctx.clone());
         let zoom = fs::read_to_string(zoom_file()).ok().and_then(|z| z.trim().parse::<f32>().ok()).unwrap_or(1.0);
         cc.egui_ctx.set_zoom_factor(zoom.clamp(0.5, 3.0));
         Box::new(App::new())
     }));
+    if let Err(e) = started { logcat(6, &format!("Cardify could not start: {e}")); }
 }

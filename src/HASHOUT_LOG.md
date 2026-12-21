@@ -312,3 +312,30 @@ The script built Cardify.app by hand: `cargo build --release`, an Info.plist wri
 - logged: v0.2.0 · 21 December 2026
 
 The macOS job ran `bash make-app.sh` (`# make-app.sh builds Cardify.app with the release binary, an Info.plist and an ad-hoc signature`) and zipped the app; the Windows job zipped cardify.exe with README-WINDOWS.txt. Both are replaced by build_app runs, a Linux job, the ffmpeg jobs and the FFmpeg source on the release. The ffmpeg for Linux is built on Ubuntu 22.04 so it runs on glibc 2.35 and later.
+
+## src/main.rs · sound output
+
+### App · _stream, handle
+- refers-to: src/main.rs :: App::new, App::play_index, App::start_video, App::reopen_sound
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+`OutputStream::try_default().expect("No audio output device found")` closed Cardify before its window appeared on any machine without a sound device (an emulator, a desktop with the output unplugged). The stream and handle are now optional; playing a song or a video tries to open the output again, and when there is still none the player bar says so.
+
+## src/android.rs
+
+### android_main · logcat, clear_java_error
+- refers-to: src/android.rs :: android_main, logcat, clear_java_error, ask_for_music, sdk_version
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+Rust prints a panic to stderr, which Android discards, and `eframe::run_native`'s error was dropped, so a stop left no trace. A panic hook and the start error go to logcat through liblog's `__android_log_write`, tag Cardify. A Java exception from `requestPermissions` or the SDK_INT lookup was left pending; with CheckJNI on (debuggable builds and emulator images) the next JNI call aborts the process, so both are now described and cleared.
+
+## .github/workflows/build.yml · android-launch
+
+### android-launch · script
+- refers-to: .github/workflows/build.yml :: android-launch
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+All three media permissions are granted before launch so no permission dialog covers the app, the log is cleared first so the saved logcat holds only this launch, and the lines naming Cardify, AndroidRuntime, FATAL, JNI DETECTED, libc and DEBUG are printed into the job log so a failed launch shows its reason without downloading the artifact.

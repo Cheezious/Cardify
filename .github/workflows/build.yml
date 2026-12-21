@@ -182,10 +182,14 @@ jobs:
           script: |
             adb install -r apk/*.apk
             adb shell pm grant local.cardify android.permission.READ_MEDIA_AUDIO || true
+            adb shell pm grant local.cardify android.permission.READ_MEDIA_VIDEO || true
+            adb shell pm grant local.cardify android.permission.READ_MEDIA_IMAGES || true
+            adb logcat -c
             adb shell am start -W -n local.cardify/android.app.NativeActivity
             sleep 30
             adb exec-out screencap -p > android-screen.png
             adb logcat -d > android-logcat.txt
+            grep -E "Cardify|AndroidRuntime|FATAL|JNI DETECTED|libc |DEBUG |local.cardify" android-logcat.txt | tail -120 || true
             adb shell pidof local.cardify
       - if: always()
         uses: actions/upload-artifact@v4
