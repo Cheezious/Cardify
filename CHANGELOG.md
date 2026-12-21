@@ -34,6 +34,7 @@
 - The Linux AppImage builds again: its launcher is installed with permissions every user can run.
 - The macOS build runs on GitHub's current Apple silicon machines.
 - Cardify opens when no speakers or headphones are found, and says so in the player bar instead of closing.
+- Android: the app opens. The APK now carries the C++ runtime its sound library needs; without it Android refused to load Cardify at all.
 - Android: a refused permission request no longer stops the app, and the reason for any stop is written to the Android log under the tag Cardify.
 
 ## 0.1.0

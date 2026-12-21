@@ -17,6 +17,7 @@ eframe = { version = "0.27", features = ["android-native-activity"] }
 winit = { version = "0.29", features = ["android-native-activity"] }
 jni = "0.21"
 rodio = { version = "0.20", features = ["symphonia-aac", "symphonia-isomp4"] }
+cpal = { version = "0.15", features = ["oboe-shared-stdcxx"] }
 walkdir = "2"
 chrono = "0.4"
 image = { version = "0.24", default-features = false, features = ["jpeg", "png"] }

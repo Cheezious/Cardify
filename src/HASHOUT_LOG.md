@@ -339,3 +339,12 @@ Rust prints a panic to stderr, which Android discards, and `eframe::run_native`'
 - logged: v0.2.0 · 21 December 2026
 
 All three media permissions are granted before launch so no permission dialog covers the app, the log is cleared first so the saved logcat holds only this launch, and the lines naming Cardify, AndroidRuntime, FATAL, JNI DETECTED, libc and DEBUG are printed into the job log so a failed launch shows its reason without downloading the artifact.
+
+## android/Cargo.toml · cpal
+
+### dependencies · cpal oboe-shared-stdcxx
+- refers-to: android/Cargo.toml :: [dependencies] cpal
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+On the emulator Android refused to load libcardify.so: `dlopen failed: cannot locate symbol "__cxa_pure_virtual"`. Oboe is C++ and oboe-sys by default leaves its 17 C++ runtime symbols for the app to supply; the library named no C++ runtime, so nothing supplied them, on arm64 and x86_64 alike. Turning on cpal's `oboe-shared-stdcxx` (which turns on oboe's `shared-stdcxx`) makes the library need libc++_shared.so, and cargo-apk copies that file from the NDK into the APK. Checked against the NDK's API 26 system libraries plus the bundled libc++_shared.so: every symbol resolves except `copy_file_range` and `getrandom`, which Rust's std references weakly and falls back from when absent. The earlier check only listed NEEDED libraries, which is why this was missed.

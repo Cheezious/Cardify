@@ -40,7 +40,7 @@ No crate in Cardify's build is under the GPL or the AGPL.
 
 ### On Android
 
-The Android app is the same program compiled for Android from [`android/Cargo.toml`](android/Cargo.toml), with the same licences. Its sound goes through Google's Oboe library (Apache-2.0, <https://github.com/google/oboe>), compiled into the app by the `oboe-sys` crate. The Android build carries no FFmpeg, so music videos do not play there.
+The Android app is the same program compiled for Android from [`android/Cargo.toml`](android/Cargo.toml), with the same licences. Its sound goes through Google's Oboe library (Apache-2.0, <https://github.com/google/oboe>), compiled into the app by the `oboe-sys` crate. Oboe is C++, so the APK also carries `libc++_shared.so`, the C++ standard library from the Android NDK (LLVM libc++, Apache-2.0 WITH LLVM-exception, <https://libcxx.llvm.org>), unmodified. The Android build carries no FFmpeg, so music videos do not play there.
 
 ## Cardify's own artwork and shaders
 
