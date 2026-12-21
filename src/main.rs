@@ -834,8 +834,8 @@ struct App {
     reported: Option<(usize, bool)>,
     ready_at: Option<Instant>,
     positions: HashMap<String, u32>,
-    _stream: OutputStream,
-    handle: OutputStreamHandle,
+    _stream: Option<OutputStream>,
+    handle: Option<OutputStreamHandle>,
     sink: Option<Sink>,
     root: PathBuf,
     songs: Vec<Song>,
@@ -942,7 +942,10 @@ struct App {
 
 impl App {
     fn new() -> Self {
-        let (stream, handle) = OutputStream::try_default().expect("No audio output device found");
+        let (stream, handle) = match OutputStream::try_default() {
+            Ok((stream, handle)) => (Some(stream), Some(handle)),
+            Err(_) => (None, None),
+        };
         let card = PathBuf::from(fs::read_to_string(card_file()).unwrap_or_default().trim_end_matches(['\n', '\r']));
         let (video_tx, video_rx) = mpsc::channel();
         let (spotify_tx, spotify_rx) = mpsc::channel();
@@ -1318,7 +1321,12 @@ impl App {
         };
         if self.length <= 0.0 { self.length = heard_length; }
         self.last_seek = None;
-        match (source, Sink::try_new(&self.handle)) {
+        if self.handle.is_none() { self.reopen_sound(); }
+        let Some(handle) = self.handle.as_ref() else {
+            self.status = "No sound output was found. Connect speakers or headphones, then press play again.".into();
+            return false;
+        };
+        match (source, Sink::try_new(handle)) {
             (Some(source), Ok(sink)) => {
                 sink.set_volume(self.volume);
                 sink.set_speed(self.speed);
@@ -1331,6 +1339,13 @@ impl App {
                 self.status = format!("Couldn't play {}", self.songs[i].name);
                 false
             }
+        }
+    }
+
+    fn reopen_sound(&mut self) {
+        if let Ok((stream, handle)) = OutputStream::try_default() {
+            self._stream = Some(stream);
+            self.handle = Some(handle);
         }
     }
 
@@ -2484,7 +2499,12 @@ impl App {
 
     fn start_video(&mut self, path: PathBuf) {
         if let Some(s) = &self.sink { s.pause(); }
-        self.video = video::Player::new(path, self.handle.clone(), 0.0, 1.0);
+        if self.handle.is_none() { self.reopen_sound(); }
+        let Some(handle) = self.handle.clone() else {
+            self.status = "No sound output was found. Connect speakers or headphones, then try again.".into();
+            return;
+        };
+        self.video = video::Player::new(path, handle, 0.0, 1.0);
         if self.video.is_none() {
             self.status = "Install ffmpeg to watch videos.".into();
             return;

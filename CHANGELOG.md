@@ -33,6 +33,8 @@
 - The forward 5 seconds button in the video window no longer runs past the end.
 - The Linux AppImage builds again: its launcher is installed with permissions every user can run.
 - The macOS build runs on GitHub's current Apple silicon machines.
+- Cardify opens when no speakers or headphones are found, and says so in the player bar instead of closing.
+- Android: a refused permission request no longer stops the app, and the reason for any stop is written to the Android log under the tag Cardify.
 
 ## 0.1.0
 
