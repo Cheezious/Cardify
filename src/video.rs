@@ -15,6 +15,8 @@ fn places() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("CARDIFY_FFMPEG_DIR").map(PathBuf::from).into_iter().collect();
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
         dirs.push(dir.join("ffmpeg"));
+        dirs.push(dir.join("../Resources/ffmpeg"));
+        dirs.push(dir.join("../lib/cardify/ffmpeg"));
         dirs.push(dir);
     }
     dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
