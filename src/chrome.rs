@@ -282,5 +282,5 @@ pub fn install_native_menu(_: egui::Context) {}
 pub fn native_actions() -> Vec<Action> { Vec::new() }
 
 pub fn uses_own_frame(desktop_frame: bool) -> bool {
-    !cfg!(target_os = "macos") && !(cfg!(target_os = "linux") && desktop_frame)
+    !cfg!(target_os = "macos") && !cfg!(target_os = "android") && !(cfg!(target_os = "linux") && desktop_frame)
 }

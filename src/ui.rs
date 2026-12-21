@@ -59,6 +59,8 @@ fn world_fonts() -> Vec<std::path::PathBuf> {
     let groups: &[&[&str]] = if cfg!(target_os = "macos") {
         &[&["/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/Library/Fonts/Arial Unicode.ttf",
             "/System/Library/Fonts/AppleSDGothicNeo.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc"]]
+    } else if cfg!(target_os = "android") {
+        &[&["/system/fonts/NotoSansCJK-Regular.ttc", "/system/fonts/DroidSansFallback.ttf"]]
     } else if cfg!(windows) {
         &[
             &["C:\\Windows\\Fonts\\malgun.ttf"],

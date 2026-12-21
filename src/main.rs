@@ -4,6 +4,10 @@ mod spotify;
 mod ui;
 mod video;
 mod visualizer;
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+use android::{rfd, souvlaki};
 use ui::Icon;
 use eframe::egui;
 use lofty::prelude::*;
@@ -474,9 +478,15 @@ fn theme_file() -> PathBuf {
 const STORE: &str = "cardify.txt";
 const MARK: &str = "## cardify: ";
 
+fn spare_store(root: &Path) -> PathBuf {
+    let name: String = root.to_string_lossy().chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '.' { c } else { '_' }).collect();
+    home().join(".cardify-cards").join(name).join(STORE)
+}
+
 fn store_sections(root: &Path) -> Vec<(String, String)> {
     let mut sections: Vec<(String, String)> = Vec::new();
-    for line in fs::read_to_string(root.join(STORE)).unwrap_or_default().lines() {
+    let text = fs::read_to_string(spare_store(root)).or_else(|_| fs::read_to_string(root.join(STORE))).unwrap_or_default();
+    for line in text.lines() {
         if let Some(name) = line.strip_prefix(MARK) {
             sections.push((name.trim().to_string(), String::new()));
         } else if let Some((_, text)) = sections.last_mut() {
@@ -497,8 +507,14 @@ fn store_save(root: &Path, sections: &[(String, String)]) -> std::io::Result<()>
         if !text.is_empty() && !text.ends_with('\n') { all.push('\n'); }
     }
     let spare = root.join("cardify.tmp");
-    fs::write(&spare, all)?;
-    fs::rename(&spare, root.join(STORE))
+    let on_card = fs::write(&spare, &all).and_then(|_| fs::rename(&spare, root.join(STORE)));
+    if on_card.is_ok() {
+        let _ = fs::remove_file(spare_store(root));
+        return Ok(());
+    }
+    let kept = spare_store(root);
+    if let Some(dir) = kept.parent() { fs::create_dir_all(dir)?; }
+    fs::write(kept, all)
 }
 
 fn card_read(root: &Path, name: &str) -> String {
@@ -927,7 +943,7 @@ struct App {
 impl App {
     fn new() -> Self {
         let (stream, handle) = OutputStream::try_default().expect("No audio output device found");
-        let card = PathBuf::from(fs::read_to_string(card_file()).unwrap_or_default());
+        let card = PathBuf::from(fs::read_to_string(card_file()).unwrap_or_default().trim_end_matches(['\n', '\r']));
         let (video_tx, video_rx) = mpsc::channel();
         let (spotify_tx, spotify_rx) = mpsc::channel();
         let client_id = load_client_id();
@@ -3554,6 +3570,8 @@ impl eframe::App for App {
         actions.extend(chrome::shortcuts(ctx));
         let own_frame = chrome::uses_own_frame(self.prefs.desktop_frame);
         if own_frame { chrome::resize_edges(ctx); }
+        #[cfg(target_os = "android")]
+        if let Some(dir) = android::folder_window(ctx) { self.open(dir); }
         chrome::about(ctx, &mut self.show_about);
         let glassy = self.backdrop(ctx);
         let ground = if glassy { egui::Color32::TRANSPARENT } else { ctx.style().visuals.panel_fill };
@@ -4527,6 +4545,7 @@ fn app_icon() -> egui::IconData {
         .unwrap_or_default()
 }
 
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_icon(app_icon()).with_app_id("cardify").with_title("Cardify")
