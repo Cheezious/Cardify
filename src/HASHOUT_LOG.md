@@ -110,6 +110,27 @@ Every column puts its controls on one 56 px row (the left one from 1 px, the mid
 
 Everything Cardify keeps on a card is one `cardify.txt`, each old file a section under a `## cardify: <name>` line, so the call sites kept their file names as section names and their line formats unchanged. Writes go to `cardify.tmp` and are renamed over, so pulling the card mid-write leaves the previous file. A card from 0.1.0 is folded in once when it opens: every known file and every `wrapped-<year>.txt` becomes a section, and the old files are deleted only after the new one is written. Reads fall back to an old file that is still there, so a card that could not be written keeps working.
 
+### src/main.rs · spare_store
+- refers-to: src/main.rs :: spare_store, store_sections, store_save
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+When `cardify.txt` cannot be written on the card (a locked card, a full one, or an Android music folder, which apps may read but not write), the whole file goes to `~/.cardify-cards/<the card's path>/cardify.txt` instead, and reads prefer that copy while it exists. The next successful write to the card removes it, so the card becomes the record again as soon as it can be.
+
+### src/android.rs and android/Cargo.toml
+- refers-to: src/android.rs :: rfd, souvlaki, folder_window, ask_for_music, android_main; android/Cargo.toml
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+The Android app compiles the same `src/main.rs` as a `cdylib` from its own package in `android/`, so the desktop `Cargo.toml` and its dependencies are untouched. rfd has no Android backend and souvlaki would pick its D-Bus backend on Android, so `src/android.rs` provides modules of the same names that `main.rs` uses on Android only: the file dialogs return nothing, except a folder pick, which opens an in-app list of `/storage` (the phone and its memory cards) and their folders; media controls report that there are none. `android_main` points `HOME` at the app's internal storage, so every settings file and the spare card store land there, asks for the media read permissions through JNI (READ_MEDIA_AUDIO, VIDEO and IMAGES from Android 13, READ_EXTERNAL_STORAGE before), and starts eframe with the Android app passed to winit's event loop. The window frame and resize edges are off on Android; fonts fall back to the system's Noto Sans CJK. The APK holds arm64 for phones and x86_64 so the CI emulator can run it.
+
+### .github/workflows/build.yml, ci.yml, release.yml
+- refers-to: .github/workflows/build.yml :: jobs; ci.yml; release.yml
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+One reusable workflow builds every package, so a push and a tag build the same way. `macos-latest` replaced `macos-14` after GitHub retired that machine. The Android job signs with a key from the repository secrets `ANDROID_KEYSTORE_B64` and `ANDROID_KEYSTORE_PASSWORD` when they exist, so builds install over each other; without them each run makes its own key. `android-launch` boots an API 34 x86_64 emulator with KVM, installs and opens the APK, saves a screenshot and the log, and fails when Cardify's process is gone after 30 seconds. `build_app` puts AppRun, linuxdeploy and its AppImage plugin into cargo-packager's cache with mode 755 before packaging, because appimagetool now refuses an AppRun other users cannot execute and cargo-packager downloads it with mode 764.
+
 ### src/main.rs · nfc
 - refers-to: src/main.rs :: nfc, tags, open, save_tags
 - kind: rationale

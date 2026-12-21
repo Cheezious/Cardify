@@ -7,6 +7,7 @@ Cardify plays the music on a music card (the kind with a microSD card in it), or
 - **Music videos play properly.** Inside the app, at their own size, frame rate and orientation, in step with their sound, through Cardify's own LGPL FFmpeg, which every package now carries. Send one to its own window, picture in picture or full screen, or play just its sound.
 - **Drag and drop, mini player, one file.** Drop songs, a folder or a video onto the window. The mini player is just the player bar, on top of other windows. Everything Cardify saves on a card is in one `cardify.txt`.
 - **Every script.** Korean, Japanese, Chinese and other scripts show in their own letters.
+- **Android.** An APK for Android 8 and newer. Allow it to read your music, then Open card lists the phone's storage and memory cards. Songs, playlists, the visualizer and every theme work; music videos are desktop only for now.
 - **Real installers and menus.** A .dmg, a Windows setup and .msi, a .deb and an AppImage, plus portable builds for Windows and Linux. The menus are in the macOS menu bar, and in Cardify's own title bar on Windows and Linux.
 - Linux no longer crashes when playing a song on a desktop without a session D-Bus. Media keys work on Windows.
 
@@ -20,6 +21,7 @@ Cardify plays the music on a music card (the kind with a microSD card in it), or
 | Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.0_amd64.deb` |
 | Linux PC (most others) | `cardify_0.2.0_x86_64.AppImage` |
 | Linux PC, nothing installed | `Cardify-0.2.0-linux-x64.tar.gz` |
+| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.0-android.apk` |
 
 **The first time on a Mac.** Cardify is signed ad hoc, not by Apple, so macOS may say it "can't be opened" or "is damaged". After dragging it to Applications, paste this into Terminal once:
 
@@ -30,6 +32,8 @@ xattr -dr com.apple.quarantine /Applications/Cardify.app
 Or right-click the app, choose **Open**, then **Open** again (macOS 15 and later: System Settings > Privacy & Security > **Open Anyway**). Click **Allow** when it asks to read files on a removable volume.
 
 **The first time on Windows.** SmartScreen may say "Windows protected your PC": choose **More info**, then **Run anyway**.
+
+**The first time on Android.** Open the APK on the phone; Android asks to allow installing from your browser or Files app, then installs it. Allow Cardify to read music and audio when it asks.
 
 **FFmpeg.** Music videos are played by FFmpeg, built LGPL-2.1-or-later from the source attached here (`ffmpeg-<version>.tar.xz`), with its licence in `FFmpeg-LGPL-2.1.txt` and beside the programs in every package. `SHA256SUMS.txt` lists every file's checksum.
 

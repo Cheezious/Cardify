@@ -38,6 +38,10 @@ Cardify is compiled from Rust crates whose authors license them permissively. Th
 
 No crate in Cardify's build is under the GPL or the AGPL.
 
+### On Android
+
+The Android app is the same program compiled for Android from [`android/Cargo.toml`](android/Cargo.toml), with the same licences. Its sound goes through Google's Oboe library (Apache-2.0, <https://github.com/google/oboe>), compiled into the app by the `oboe-sys` crate. The Android build carries no FFmpeg, so music videos do not play there.
+
 ## Cardify's own artwork and shaders
 
 - The app icon and mark in [`assets/icon`](assets/icon) were made for Cardify and are covered by Cardify's own licence.

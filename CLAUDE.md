@@ -13,7 +13,10 @@ cargo build --release        # must finish with no warnings
 cargo test --release         # the original author's tests in src/main.rs
 ./build_app                  # installers for this system into dist/packages
 bash ffmpeg/build.sh <target> dist/ffmpeg   # host, linux-x64, windows-x64, macos-arm64, macos-x64
+(cd android && cargo apk build --release)   # needs ANDROID_HOME, ANDROID_NDK_ROOT, CARGO_APK_RELEASE_KEYSTORE(_PASSWORD)
 ```
+
+Android compiles `src/main.rs` through `android/Cargo.toml`; anything desktop-only that `main.rs` calls needs a stand-in in `src/android.rs`. CI (`.github/workflows/ci.yml` calling `build.yml`) builds all four systems on every push.
 
 ## Rules
 

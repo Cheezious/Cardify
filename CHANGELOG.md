@@ -12,7 +12,9 @@
 - Drag and drop: drop songs to copy them onto the card (into any of its folders) or open the folder they came from; drop a folder to open it; drop a video to give a song its music video.
 - Mini player: just the player bar, on top of other windows (Cmd or Ctrl+Shift+M, or the button at the end of the bar).
 - Korean, Japanese, Chinese and other scripts draw with the computer's own fonts, and names written in decomposed form (as macOS writes file names) are shown composed.
-- A card keeps everything Cardify saves in one `cardify.txt`; a card from 0.1.0 is folded into it the first time it opens.
+- A card keeps everything Cardify saves in one `cardify.txt`; a card from 0.1.0 is folded into it the first time it opens. A card that can't be written to (a locked card, or Android's music folders) has its `cardify.txt` kept by Cardify on the device instead.
+- Android: an APK for Android 8 and newer, phones and tablets, with the storage permission asked for on first open and a folder list for the phone's storage and memory cards. Music videos, picture pickers and media keys are not on Android yet.
+- CI: every push and pull request builds the macOS, Windows, Linux and Android packages and opens the APK in an Android emulator; the packages are kept as downloads on each run, and a tag publishes them all.
 - Menus: on macOS in the system menu bar; on Windows and Linux in Cardify's own title bar with minimise, maximise and close. Keyboard shortcuts for the menu items.
 - The app icon on every system: the window, the Dock, the taskbar, the .exe and the Linux menu.
 - Installers: a .dmg for Mac, an NSIS setup .exe, an .msi and a portable zip for Windows, and a .deb, an AppImage and a portable archive for Linux, each with Cardify's own LGPL FFmpeg.
@@ -29,6 +31,8 @@
 ### Fixed
 - Linux: playing a song no longer crashes Cardify on a desktop without a session D-Bus.
 - The forward 5 seconds button in the video window no longer runs past the end.
+- The Linux AppImage builds again: its launcher is installed with permissions every user can run.
+- The macOS build runs on GitHub's current Apple silicon machines.
 
 ## 0.1.0
 

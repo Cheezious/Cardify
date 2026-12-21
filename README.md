@@ -10,7 +10,7 @@
 <p align="center">
   <img alt="version 0.2.0" src="https://img.shields.io/badge/version-0.2.0-eef0f4?style=flat-square">
   <img alt="Rust and egui" src="https://img.shields.io/badge/Rust-egui-b7410e?style=flat-square&logo=rust&logoColor=white">
-  <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-native-2f7bf5?style=flat-square">
+  <img alt="macOS, Windows, Linux, Android" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20Android-native-2f7bf5?style=flat-square">
   <img alt="FFmpeg: LGPL-2.1-or-later" src="https://img.shields.io/badge/FFmpeg-LGPL--2.1--or--later-3a3a3a?style=flat-square">
   <img alt="Status: 0.2.0" src="https://img.shields.io/badge/status-0.2.0-2ea043?style=flat-square">
 </p>
@@ -105,7 +105,8 @@ Settings has four tabs: Appearance (theme, accent, background, glass), Spotify, 
 - **Video:** [`src/video.rs`](src/video.rs) probes with ffprobe and decodes with ffmpeg; pictures follow the sound's clock.
 - **Look:** [`src/ui.rs`](src/ui.rs) holds the themes, the glass and every icon, drawn in code.
 - **Menus:** [`src/chrome.rs`](src/chrome.rs), with [muda](https://github.com/tauri-apps/muda) for the macOS menu bar.
-- **Packages:** [cargo-packager](https://github.com/crabnebula-dev/cargo-packager) builds the .dmg, the NSIS and MSI installers, the .deb and the AppImage.
+- **Packages:** [cargo-packager](https://github.com/crabnebula-dev/cargo-packager) builds the .dmg, the NSIS and MSI installers, the .deb and the AppImage; [cargo-apk](https://github.com/rust-mobile/cargo-apk) builds the Android APK from [`android/`](android), which compiles the same `src/main.rs` with [`src/android.rs`](src/android.rs) for what only Android needs.
+- **CI:** every push and pull request runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml), which builds all four systems through [`build.yml`](.github/workflows/build.yml), then installs the APK in an Android emulator and fails if Cardify is not running half a minute later. Each run keeps its packages as downloads under Artifacts.
 
 ## Download
 
@@ -118,8 +119,13 @@ Settings has four tabs: Appearance (theme, accent, background, glass), Spotify, 
 | Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.0_amd64.deb` | Package. |
 | Linux PC (most others) | `cardify_0.2.0_x86_64.AppImage` | One file: mark it executable and open it. |
 | Linux PC | `Cardify-0.2.0-linux-x64.tar.gz` | Portable: run `./cardify`, or `./install.sh` to add it to your menu. |
+| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.0-android.apk` | Open it on the phone to install it. |
 
-All of them are on the [releases page](../../releases/latest), with the FFmpeg source and `SHA256SUMS.txt` beside them.
+All of them are on the [releases page](../../releases/latest), with the FFmpeg source and `SHA256SUMS.txt` beside them. Every CI run also keeps a fresh set under its Artifacts.
+
+### The first time on Android
+
+The APK is not from the Play Store, so Android asks you to allow installing from the app you opened it with (the browser or Files): allow it, then install. When Cardify asks for access to music and audio, allow it. **Open card** lists the phone's storage and any memory card; open the folder your music is in. On Android 0.2.0 plays songs, playlists, the visualizer and every theme; music videos, file pickers for pictures and media keys are desktop only for now, and playlists and likes are kept on the phone when the card cannot be written to.
 
 ### The first time on a Mac
 
@@ -150,7 +156,9 @@ cd Music-Card-Player-Vibe-Coded-app
 On Windows use `cardify_oc_install.bat`, `cardify.bat` and `build_app.bat`. `./cardify help` lists the rest: `build`, `ffmpeg`, `app`, `doctor` and `clean`. `make-app.sh` still works and runs `build_app`.
 
 > [!IMPORTANT]
-> **Status:** 0.2.0. Built and checked on Linux here; macOS and Windows are built by the release workflow and have not yet been run by hand for this version. An Android build is planned as its own branch.
+> **Status:** 0.2.0. Built and checked on Linux here; macOS, Windows and Android are built by CI on every push, and Android is opened in an emulator there. None of the three has yet been run by hand for this version.
+
+To build the Android APK yourself: install the Android SDK and NDK, `rustup target add aarch64-linux-android x86_64-linux-android`, `cargo install cargo-apk`, then in `android/` run `cargo apk build --release` with `ANDROID_HOME`, `ANDROID_NDK_ROOT`, `CARGO_APK_RELEASE_KEYSTORE` and `CARGO_APK_RELEASE_KEYSTORE_PASSWORD` set.
 
 ## Repository
 
@@ -160,7 +168,10 @@ On Windows use `cardify_oc_install.bat`, `cardify.bat` and `build_app.bat`. `./c
 | `assets/` | The icon, the Inter fonts and the 26 visualizer shaders |
 | `ffmpeg/` | The pinned FFmpeg source and the LGPL-only build |
 | `macos/`, `linux/` | What the packages carry for each system |
-| `.github/workflows/release.yml` | The release: every package, the FFmpeg source beside them |
+| `android/` | The Android package: its manifest settings, launcher icons and lock file |
+| `.github/workflows/build.yml` | Builds all four systems and opens the APK in an emulator |
+| `.github/workflows/ci.yml` | Runs the build on every push and pull request |
+| `.github/workflows/release.yml` | On a tag: the build, then the release with the FFmpeg source beside the packages |
 | `src/HASHOUT_LOG.md` | The map of the code, and why things are the way they are |
 
 ## Credits
