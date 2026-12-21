@@ -1,7 +1,8 @@
 name: Release
 
-# Builds the app for macOS (Apple silicon) and Windows, then publishes both
-# zips on a release for the tag. Either push a tag (git push origin v0.1.0),
+# Builds Cardify's installers for macOS (Apple silicon), Windows and Linux, each
+# with Cardify's own LGPL ffmpeg, then publishes them on a release for the tag
+# with the FFmpeg source beside them. Either push a tag (git push origin v0.2.0),
 # or run this from the Actions tab and give it the tag to publish: the release
 # makes the tag at the commit it was built from.
 on:
@@ -20,58 +21,118 @@ env:
   TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
 jobs:
+  ffmpeg:
+    name: LGPL ffmpeg (${{ matrix.target }})
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        target: [linux-x64, windows-x64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: dist/ffmpeg
+          key: ffmpeg-${{ matrix.target }}-${{ hashFiles('ffmpeg/source.env', 'ffmpeg/build.sh') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: sudo apt-get update && sudo apt-get install -y nasm mingw-w64 xz-utils
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: bash ffmpeg/build.sh ${{ matrix.target }} dist/ffmpeg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-${{ matrix.target }}
+          path: dist/ffmpeg
+
   macos:
     name: macOS (Apple silicon)
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
-      # make-app.sh builds Cardify.app with the release binary, an Info.plist and an ad-hoc signature
-      - run: bash make-app.sh
-      - name: Zip the app
-        run: |
-          VERSION="${TAG#v}"
-          ditto -c -k --sequesterRsrc --keepParent Cardify.app "Cardify-$VERSION-macos-arm64.zip"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        with:
+          path: dist/ffmpeg
+          key: ffmpeg-macos-arm64-${{ hashFiles('ffmpeg/source.env', 'ffmpeg/build.sh') }}
+      - run: cargo install cargo-packager --locked
+      # build_app builds the LGPL ffmpeg when it is not cached, makes Cardify.app, signs it ad hoc and puts it in a .dmg
+      - run: ./build_app
       - uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: Cardify-*-macos-arm64.zip
+          path: dist/packages/*.dmg
+
+  linux:
+    name: Linux (x64)
+    needs: ffmpeg
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libgtk-3-dev libxkbcommon-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libwayland-dev libfuse2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
+        with:
+          name: ffmpeg-linux-x64
+          path: dist/ffmpeg
+      - run: chmod +x dist/ffmpeg/ffmpeg dist/ffmpeg/ffprobe
+      - run: cargo install cargo-packager --locked
+      - run: ./build_app --formats deb,appimage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            dist/packages/*.deb
+            dist/packages/*.AppImage
+            dist/packages/*.tar.gz
 
   windows:
     name: Windows (x64)
+    needs: ffmpeg
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release
-      - name: Zip the exe
-        shell: pwsh
-        run: |
-          $version = $env:TAG -replace '^v', ''
-          $folder = "Cardify-$version-windows-x64"
-          New-Item -ItemType Directory -Path $folder | Out-Null
-          Copy-Item target/release/cardify.exe $folder
-          Copy-Item README-WINDOWS.txt $folder -ErrorAction SilentlyContinue
-          Compress-Archive -Path $folder -DestinationPath "$folder.zip"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ffmpeg-windows-x64
+          path: dist/ffmpeg
+      - run: cargo install cargo-packager --locked
+      # build_app.bat makes the NSIS setup .exe, the .msi and the portable zip, each with the LGPL ffmpeg
+      - run: .\build_app.bat
+        shell: cmd
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: Cardify-*-windows-x64.zip
+          path: |
+            dist/packages/*.exe
+            dist/packages/*.msi
+            dist/packages/*-portable.zip
 
   publish:
     name: Publish the release
-    needs: [macos, windows]
+    needs: [macos, linux, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          pattern: "{macos,linux,windows}"
           path: dist
           merge-multiple: true
+      # the LGPL asks that the source of the shipped ffmpeg be offered beside it: the exact tarball, checked
+      - name: Attach the FFmpeg source and licence
+        run: |
+          . ffmpeg/source.env
+          curl -fsSL --retry 3 -o "dist/ffmpeg-$FFMPEG_VERSION.tar.xz" "$FFMPEG_URL"
+          echo "$FFMPEG_SHA256  dist/ffmpeg-$FFMPEG_VERSION.tar.xz" | sha256sum -c -
+          cp ffmpeg/LGPL-2.1.txt dist/FFmpeg-LGPL-2.1.txt
+          (cd dist && sha256sum * > SHA256SUMS.txt)
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
           name: Cardify ${{ env.TAG }}
           body_path: .github/RELEASE_NOTES.md
-          files: dist/*.zip
+          files: dist/*
           fail_on_unmatched_files: true

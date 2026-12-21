@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Cardify
+GenericName=Music Player
+Comment=A music player for a memory card full of songs
+Exec=cardify
+Icon=cardify
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=cardify
