@@ -1599,7 +1599,7 @@ impl App {
         let empty = self.suggestions.is_empty();
         if below && empty { return None; }
         // the cards and the Play all buttons are drawn in the accent, like the rest of the app
-        let accent = accent_of(self.colours);
+        let accent = self.accent();
         if !below {
             let text = if empty {
                 "Play a few songs and this fills up."
@@ -1658,7 +1658,7 @@ impl App {
                     self.refresh_suggestions();
                 }
                 if !self.suggestions.is_empty() {
-                    if ui.add(egui::Button::new(egui::RichText::new(format!("{}  Play all", self.look.play_icon)).color(egui::Color32::BLACK)).fill(accent_of(self.colours))).clicked() {
+                    if ui.add(egui::Button::new(egui::RichText::new(format!("{}  Play all", self.look.play_icon)).color(egui::Color32::BLACK)).fill(self.accent())).clicked() {
                         self.queue = self.visible();
                         if let Some(&i) = self.queue.first() { self.play(i); }
                     }
@@ -1854,7 +1854,7 @@ impl App {
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.add(egui::Button::new(egui::RichText::new(format!("{}  Play all", self.look.play_icon)).color(egui::Color32::BLACK)).fill(accent_of(self.colours))).clicked() {
+                    if ui.add(egui::Button::new(egui::RichText::new(format!("{}  Play all", self.look.play_icon)).color(egui::Color32::BLACK)).fill(self.accent())).clicked() {
                         play_all = true;
                     }
                     ui.menu_button("Rename...", |ui| {
@@ -2509,7 +2509,7 @@ impl App {
             ui.spacing_mut().slider_width = (ui.available_width() - 60.0).max(100.0);
             ui.spacing_mut().slider_rail_height = self.look.bar_height;
             // the filled part of a slider is drawn in the selection colour
-            ui.visuals_mut().selection.bg_fill = egui::Color32::from_rgb(r, g, b);
+            ui.visuals_mut().selection.bg_fill = if self.theme == glass::NAME { glass::accent() } else { egui::Color32::from_rgb(r, g, b) };
             let bar = egui::Slider::new(&mut pos, 0.0..=self.length.max(1.0)).show_value(false).trailing_fill(true);
             let knob = ui.add_enabled(self.sink.is_some(), bar);
             // while held still, replay one second from that spot instead of jumping every frame
@@ -2610,6 +2610,10 @@ impl App {
     // the theme you chose, with Spotify's green buttons and roomier rows when that's the one
     // the theme you chose. In the Spotify theme the soft buttons are green (the ones with a
     // background of their own, such as the selected row, are set in `spotify` and left alone)
+    fn accent(&self) -> egui::Color32 {
+        if self.theme == glass::NAME { glass::accent() } else { accent_of(self.colours) }
+    }
+
     fn plain_theme(&self, ctx: &egui::Context) {
         ctx.set_visuals(if self.theme == "Custom" { custom(self.colours) } else { visuals(&self.theme) });
         if self.theme != "Spotify" { return; }
@@ -2708,7 +2712,10 @@ impl App {
                     // a song without its own genre takes the album's
                     let genre = self.genres.get(&song_key).or_else(|| self.genres.get(&self.album_key(&self.songs[i].album)))
                         .map_or(String::new(), |g| format!("  ·  {g}"));
-                    if ui.selectable_label(self.now == Some(i), format!("{}\n{}{genre}{plays}", self.songs[i].name, self.songs[i].artist)).clicked() { clicked = Some(i); }
+                    // on glass the row carries no button of its own
+                    let text = format!("{}\n{}{genre}{plays}", self.songs[i].name, self.songs[i].artist);
+                    let picked = ui.add(egui::SelectableLabel::new(self.now == Some(i), text));
+                    if picked.clicked() { clicked = Some(i); }
                 }).response;
                 if let Some((g, since, scrolled)) = self.glow {
                     if g == i {
@@ -2926,16 +2933,16 @@ impl eframe::App for App {
         self.track_listening();
         self.refresh_suggestions();
         let glassy = self.theme == glass::NAME;
-        if glassy { glass::install(); }
+        if glassy { glass::install(); glass::font(ctx); }
         let style = ctx.style();
         let (bar, main) = if glassy {
-            (glass::pane(), glass::pane())
+            (glass::sheet(18.0), glass::open())
         } else {
             (egui::Frame::side_top_panel(&style), egui::Frame::central_panel(&style))
         };
-        egui::TopBottomPanel::top("top").frame(bar).show_separator_line(!glassy).show(ctx, |ui| {
+        egui::TopBottomPanel::top("top").frame(if glassy { glass::open() } else { bar }).show_separator_line(!glassy).show(ctx, |ui| {
             ui.horizontal(|ui| {
-                let title = egui::RichText::new("Cardify").size(22.0).strong().color(accent_of(self.colours));
+                let title = egui::RichText::new("Cardify").size(22.0).strong().color(if glassy { egui::Color32::WHITE } else { self.accent() });
                 ui.label(title);
                 if ui.button("Open music card").clicked() {
                     self.pick_card();
@@ -2956,12 +2963,12 @@ impl eframe::App for App {
                     self.link_for = match &self.view { View::Playlist(name) => Some(name.clone()), _ => self.playlists.keys().next().cloned() };
                     if self.link_for.is_none() { self.status = "Create a playlist first, then link it.".into(); }
                 }
-                egui::ComboBox::from_label("Rating").selected_text(if self.filter.is_empty() { "All".to_string() } else { self.filter.clone() }).show_ui(ui, |ui| {
+                (if glassy { egui::ComboBox::from_id_source("rating") } else { egui::ComboBox::from_label("Rating") }).selected_text(if self.filter.is_empty() { "All".to_string() } else { self.filter.clone() }).show_ui(ui, |ui| {
                     for (value, text) in [("", "All"), ("E", "Explicit (E)"), ("M", "Mild (M)"), ("C", "Clean (C)"), ("I", "Instrumental (I)"), ("EMC", "Mix (EMC)"), ("EMCI", "Mix (EMCI)")] {
                         ui.selectable_value(&mut self.filter, value.to_string(), text);
                     }
                 });
-                egui::ComboBox::from_label("Theme").selected_text(self.theme.clone()).show_ui(ui, |ui| {
+                (if glassy { egui::ComboBox::from_id_source("theme") } else { egui::ComboBox::from_label("Theme") }).selected_text(self.theme.clone()).show_ui(ui, |ui| {
                     for name in THEMES {
                         if ui.selectable_label(self.theme == name, name).clicked() {
                             self.theme = name.into();
@@ -2970,7 +2977,7 @@ impl eframe::App for App {
                     }
                 });
                 // songs whose files have no name, artist or album: offer to look at them
-                if let Some(n) = self.untagged {
+                if let Some(n) = self.untagged.filter(|_| !glassy) {
                     let text = format!("⚠ {n} song{} missing tags - View", if n == 1 { "" } else { "s" });
                     let button = egui::Button::new(egui::RichText::new(text).color(egui::Color32::BLACK)).fill(egui::Color32::from_rgb(235, 200, 40));
                     if ui.add(button).on_hover_text("Songs whose file has no name, artist or album inside it").clicked() {
@@ -2980,7 +2987,7 @@ impl eframe::App for App {
             });
         });
 
-        egui::TopBottomPanel::bottom("player").frame(bar).show_separator_line(!glassy).show(ctx, |ui| {
+        egui::TopBottomPanel::bottom("player").frame(if glassy { glass::sheet(32.0) } else { bar }).show_separator_line(!glassy).show(ctx, |ui| {
             ui.add_space(6.0);
             let now_song = self.now;
             let cover_art = now_song.and_then(|i| {
@@ -3052,20 +3059,20 @@ impl eframe::App for App {
                         ui.add_space(((ui.available_width() - self.controls_w) / 2.0).max(0.0));
                         let x0 = ui.cursor().left();
                         if songs > 1 { ui.toggle_value(&mut self.shuffle, "Shuffle"); }
-                        if ui.button("Previous").clicked() { self.step(false); }
+                        if ui.button(if self.theme == glass::NAME { "⏮" } else { "Previous" }).clicked() { self.step(false); }
                         let playing = self.sink.as_ref().is_some_and(|s| !s.is_paused());
                         let back = ui.button("⏪ 5s").on_hover_text("Hold to rewind faster");
                         if back.clicked() && !self.scanned { self.skip(-5.0); }
                         if back.is_pointer_button_down_on() { button_dir = Some(-1.0); }
                         let icon = if playing { &self.look.pause_icon } else { &self.look.play_icon };
-                        let label = egui::RichText::new(icon).size(18.0).color(egui::Color32::BLACK);
-                        let round = egui::Button::new(label).min_size(egui::vec2(38.0, 38.0)).fill(accent_of(self.colours)).rounding(19.0);
+                        let label = egui::RichText::new(icon).size(18.0).color(if self.theme == glass::NAME { egui::Color32::WHITE } else { egui::Color32::BLACK });
+                        let round = egui::Button::new(label).min_size(egui::vec2(38.0, 38.0)).fill(self.accent()).rounding(19.0);
                         if ui.add(round).on_hover_text(if playing { "Pause" } else { "Play" }).clicked() { self.play_pause(); }
                         let forward = ui.button("5s ⏩").on_hover_text("Hold to fast forward");
                         if forward.clicked() && !self.scanned { self.skip(5.0); }
                         if forward.is_pointer_button_down_on() { button_dir = Some(1.0); }
-                        if ui.button("Stop").clicked() { self.sink = None; }
-                        if ui.button("Next").clicked() { self.step(true); }
+                        if ui.button(if self.theme == glass::NAME { "⏹" } else { "Stop" }).clicked() { self.sink = None; }
+                        if ui.button(if self.theme == glass::NAME { "⏭" } else { "Next" }).clicked() { self.step(true); }
                         if songs > 1 { ui.toggle_value(&mut self.repeat, "Repeat"); }
                         self.controls_w = ui.cursor().left() - x0;
                     });
