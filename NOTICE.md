@@ -19,6 +19,10 @@ The `ffmpeg` and `ffprobe` programs in Cardify's packages (the `ffmpeg` folder b
 
 The interface typeface in [`assets/fonts`](assets/fonts) is Inter, Copyright (c) 2016 The Inter Project Authors (<https://github.com/rsms/inter>). Licence: SIL Open Font License 1.1, text in [`assets/fonts/OFL.txt`](assets/fonts/OFL.txt). The fonts are embedded unmodified.
 
+### The computer's own fonts
+
+For Korean, Japanese, Chinese and other scripts that Inter does not cover, Cardify reads a font that is already installed on the computer (Arial Unicode or Apple SD Gothic Neo on macOS; Malgun Gothic, Yu Gothic, Microsoft YaHei, Segoe UI Symbol or Arial on Windows; Noto Sans CJK, Droid Sans Fallback, WenQuanYi, Noto Sans or DejaVu Sans on Linux) while it runs. No such font is copied into or shipped with Cardify.
+
 ## Built into the app
 
 Cardify is compiled from Rust crates whose authors license them permissively. The full list, with each crate's version and declared licence, is [`THIRD-PARTY-CRATES.md`](THIRD-PARTY-CRATES.md). In summary:
@@ -28,7 +32,7 @@ Cardify is compiled from Rust crates whose authors license them permissively. Th
 | MIT, Apache-2.0 (most offer both) | eframe and egui, rodio, cpal, winit, glow, image, lofty, ureq, rustls, chrono, muda | keep the copyright and licence notices |
 | MPL-2.0 | symphonia and its codec crates (MP3, AAC, MP4 decoding) | the MPL-covered files stay available in source form; Cardify uses them unmodified from crates.io |
 | BSD-2-Clause, BSD-3-Clause, ISC, Zlib, BSL-1.0, 0BSD | tiny-skia, ogg, subtle, ring, libloading, slotmap, clipboard-win | keep the copyright and licence notices |
-| Unicode-3.0 | the ICU data crates | keep the Unicode licence notice |
+| Unicode-3.0 | the ICU data crates, unicode-normalization's tables | keep the Unicode licence notice |
 | CC0-1.0, Unlicense | hexf-parse, walkdir, memchr | nothing |
 | OFL-1.1, UFL-1.0, MIT | epaint's bundled fallback fonts (Ubuntu Light, Noto Emoji, emoji-icon-font, Hack) | keep the font licences |
 

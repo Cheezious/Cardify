@@ -2,7 +2,7 @@
 
 Every crate Cardify is built from on any of its systems, with the licence its author declares. Generated from `cargo metadata` for Cardify 0.2.0; regenerate it when `Cargo.lock` changes. Where a crate offers a choice (for example `MIT OR Apache-2.0`), Cardify uses it under the first.
 
-524 crates.
+525 crates.
 
 | Crate | Version | Licence | Source |
 | --- | --- | --- | --- |
@@ -392,6 +392,7 @@ Every crate Cardify is built from on any of its systems, with the licence its au
 | typenum | 1.20.1 | MIT OR Apache-2.0 | https://github.com/paholg/typenum |
 | uds_windows | 1.2.1 | MIT | https://github.com/haraldh/rust_uds_windows |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | https://github.com/dtolnay/unicode-ident |
+| unicode-normalization | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | https://github.com/unicode-rs/unicode-normalization |
 | unicode-segmentation | 1.14.0 | MIT OR Apache-2.0 | https://github.com/unicode-rs/unicode-segmentation |
 | unicode-width | 0.1.14 | MIT OR Apache-2.0 | https://github.com/unicode-rs/unicode-width |
 | unicode-xid | 0.2.6 | MIT OR Apache-2.0 | https://github.com/unicode-rs/unicode-xid |

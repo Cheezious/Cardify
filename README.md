@@ -34,8 +34,8 @@
 
 <table>
   <tr>
-    <td width="25%" valign="top"><h3>The card is the library</h3>Open a card or a folder and play. Playlists, likes, play counts and tags are saved on the card, so they travel with it.</td>
-    <td width="25%" valign="top"><h3>Music videos</h3>Videos play at their own size, frame rate and orientation, in step with their sound, through Cardify's own LGPL FFmpeg.</td>
+    <td width="25%" valign="top"><h3>The card is the library</h3>Open a card or a folder, or drop songs onto the window, and play. Playlists, likes and play counts are kept in one <code>cardify.txt</code> on the card, so they travel with it.</td>
+    <td width="25%" valign="top"><h3>Music videos</h3>Videos play right in the app, in their own window, as picture in picture or full screen, at their own size and frame rate, or as sound only, through Cardify's own LGPL FFmpeg.</td>
     <td width="25%" valign="top"><h3>26 visualizers</h3>Shaders written for Cardify, driven by a live spectrum of the song: bass, mids, treble and every kick.</td>
     <td width="25%" valign="top"><h3>Your look</h3>Four glass themes (Mono is black and white) and seven classic ones, any accent colour, and a background of your own pictures, one colour or the album art, in colour or black and white.</td>
   </tr>
@@ -50,7 +50,7 @@
     <td width="50%" valign="top">
       <img src="docs/images/cardify-viz.jpg" alt="The Visualizer page showing Spectrum halo, a ring of bright spectrum bars, reacting to the song in the player bar" width="100%">
       <br><sub>Spectrum halo, one of the 26, reacting to the song.</sub>
-      <h3>Visualizers</h3>Liquid chrome, Neon tunnel, Glow orb, Fluid smoke, Lava lamp and 21 more. Pick one from the list or step through with the arrows; Cardify remembers it.
+      <h3>Visualizers</h3>Liquid chrome, Neon tunnel, Glow orb, Fluid smoke, Lava lamp and 21 more. Pick one from the list or step through with the arrows; Cardify remembers it. Play it full screen, in its own window, or as picture in picture on top of everything else.
     </td>
     <td width="50%" valign="top">
       <img src="docs/images/cardify-aurora.jpg" alt="Cardify in the Aurora theme: purple and pink glass panels, a hero card and recently played albums in a carousel with arrows and dots" width="100%">
@@ -66,8 +66,10 @@
     </td>
     <td width="50%" valign="top">
       <h3>Made For You and Wrapped</h3>Suggestions from what you play, and a yearly Wrapped of your favourite artists, albums and songs, kept on the card.
-      <h3>Spotify links</h3>Link a playlist to its Spotify page to match it against the songs on your card and bring its cover in.
-      <h3>Tags you can fix</h3>Cardify finds songs whose files have no title, artist or album and lets you fill them in.
+      <h3>Mini player</h3>One button, or Cmd or Ctrl+Shift+M, shrinks Cardify to just the player bar, kept on top of your other windows.
+      <h3>Spotify links</h3>Settings > Spotify signs in and links a playlist to its Spotify page, to match it against the songs on your card and bring its cover in.
+      <h3>Tags to check</h3>Songs whose files don't name their title, artist or album still play by their file name; Cardify lists them and lets you write the tags in.
+      <h3>Every script</h3>Korean, Japanese, Chinese and other scripts show in their own letters, using the fonts your computer already has.
     </td>
   </tr>
 </table>
@@ -77,8 +79,8 @@
 <table>
   <tr>
     <td width="33%" valign="top"><h4>Library</h4>Home · Made For You · Liked songs · Recently played · Recent albums · Most played · Albums · Artists · Music videos · folders on the card · Wrapped by year · playlists with pictures · ratings (Explicit, Mild, Clean, Instrumental) and genres · search</td>
-    <td width="33%" valign="top"><h4>Playback</h4>Shuffle · repeat · 0.25x to 5x speed · 5 second skips, held to scan · number keys jump through the song · media keys on macOS, Windows and Linux · music videos with their own speed and seeking · the visualizers</td>
-    <td width="33%" valign="top"><h4>Look</h4>Studio (default), Aurora, Ember, Spotify, Dark, Light, Midnight, Forest, Rose and Custom · eight accent swatches or any colour · glass, blur and dim · Row or Carousel on Home · your own play and pause icons · zoom with Cmd or Ctrl and plus or minus</td>
+    <td width="33%" valign="top"><h4>Playback</h4>Shuffle · repeat · 0.25x to 5x speed · 5 second skips, held to scan · number keys jump through the song · media keys on macOS, Windows and Linux · music videos in the app, in a window, picture in picture, full screen or sound only · the visualizers, likewise · the mini player</td>
+    <td width="33%" valign="top"><h4>Look</h4>Studio (default), Aurora, Ember, Mono, Spotify, Dark, Light, Midnight, Forest, Rose and Custom · nine accent swatches or any colour · glass, blur and dim in every theme · Carousel or Row on Home · your own play and pause icons · zoom with Cmd or Ctrl and plus or minus</td>
   </tr>
 </table>
 
@@ -86,13 +88,15 @@ Formats: MP3, M4A (AAC), WAV, FLAC and Ogg songs; MP4, MOV, M4V, MKV, WebM, AVI 
 
 ## Music videos and FFmpeg
 
-Add a video from a song's ••• menu and it is copied into the card's `videos` folder; videos already in a Videos or Music Videos folder show up by themselves. They play through FFmpeg, run as a separate program.
+Drag a video onto Cardify, or press Add a music video on the Music videos page, and pick the song it belongs to; or use a song's ••• menu. Either way it is copied into the card's `videos` folder. Videos already in a Videos or Music Videos folder show up by themselves, matched to a song named like the file. A video plays inside the app like the visualizer, and its bar pops it out into its own window, picture in picture, full screen (double-click works too, Esc leaves), or sound only. They play through FFmpeg, run as a separate program.
 
 Cardify builds its own FFmpeg from the official source: [`ffmpeg/`](ffmpeg) pins the version and its SHA-256, and `build.sh` configures it LGPL only with just what a music video needs. Every package carries it with its licence, and every release attaches the exact source it was built from. An FFmpeg you installed yourself still works, and runs first if you set `CARDIFY_FFMPEG_DIR`. Details in [`ffmpeg/README.md`](ffmpeg/README.md) and [`NOTICE.md`](NOTICE.md).
 
 ## Menus and the title bar
 
-On Windows and Linux Cardify draws its own title bar: File, Playback, View, Window and Help, the search, minimise, maximise and close, with the window dragged from empty title bar space, maximised with a double-click and resized from any edge. On Linux, Appearance > Window switches to the desktop's own title bar. On macOS the menus are in the system menu bar at the top of the screen, with Cmd shortcuts.
+On Windows and Linux Cardify draws its own title bar: File, Playback, View, Window and Help, the search, minimise, maximise and close, with the window dragged from empty title bar space, maximised with a double-click and resized from any edge. On a narrow window the menus fold into one Menu button. On Linux, Settings > Appearance > Window switches to the desktop's own title bar. On macOS the menus are in the system menu bar at the top of the screen, with Cmd shortcuts; Cardify > Settings (Cmd+,) opens Settings.
+
+Settings has four tabs: Appearance (theme, accent, background, glass), Spotify, Music videos and Tags.
 
 ## Under the hood
 

@@ -101,7 +101,56 @@ The body of the central panel moved unchanged into `main_page`, so the panel can
 - kind: rationale
 - logged: v0.2.0 · 21 December 2026
 
-Every column puts its controls on one 56 px row (the left one from 1 px, the middle and right ones from 7 px with 44 px rows), so the cover, the title, the like button, the transport, the volume and the speed share one centre line. When the window is wide enough, both sides take the same width, so the transport and the progress bar are centred on the window, not between unequal columns. The time labels are 44 px each so the bar sits centred between them. The progress bar takes the accent colour while the bar colour is the default; a colour picked in Appearance wins.
+Every column puts its controls on one 56 px row (the left one from 1 px, the middle and right ones from 7 px with 44 px rows), so the cover, the title, the like button, the transport, the volume and the speed share one centre line. When the window is wide enough, both sides take the same width, so the transport and the progress bar are centred on the window, not between unequal columns. The time labels are 44 px each so the bar sits centred between them. The progress bar takes the accent colour while the bar colour is the default; a colour picked in Appearance wins. The left column is centred on the bar's height, not started from a fixed offset, so the brand mark with "Nothing playing" and a cover with its song sit on the same line. The progress slider stays enabled with nothing playing and ignores changes then, because egui's disabled fade made the rail vanish in light themes.
+
+### src/main.rs · card_read, card_write, card_migrate
+- refers-to: src/main.rs :: STORE, store_sections, store_save, card_read, card_text, card_has, card_write, card_migrate
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+Everything Cardify keeps on a card is one `cardify.txt`, each old file a section under a `## cardify: <name>` line, so the call sites kept their file names as section names and their line formats unchanged. Writes go to `cardify.tmp` and are renamed over, so pulling the card mid-write leaves the previous file. A card from 0.1.0 is folded in once when it opens: every known file and every `wrapped-<year>.txt` becomes a section, and the old files are deleted only after the new one is written. Reads fall back to an old file that is still there, so a card that could not be written keeps working.
+
+### src/main.rs · nfc
+- refers-to: src/main.rs :: nfc, tags, open, save_tags
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+macOS writes file names in decomposed Unicode, so a Korean folder name reaches Cardify as separate jamo that no font draws as syllables, while tags are usually composed. Titles, artists, albums, file stems, folder names and the card's name are composed with NFC when read. They are only shown or compared, never used as paths; a drop into a folder copies into that folder's real path, taken from one of its songs.
+
+### src/main.rs · video_ask, video_windows, start_video
+- refers-to: src/main.rs :: View::Watch, video_place, video_full, start_video, video_ask, video_windows
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+A video lives in one of three places: the Watch page in the main window, its own window, or picture in picture (a small window kept on top); full screen is a flag on whichever holds it. The windows are egui immediate viewports drawn with the same `Player::view`, so the texture is shared and the frames are decoded once. Leaving the Watch page while a video plays moves it to picture in picture rather than playing sound with no picture anywhere. Closing a video window brings the video back into the main window; the close button on the bar stops it.
+
+### src/main.rs · vis_ask, vis_windows
+- refers-to: src/main.rs :: vis_place, vis_full, vis_ask, vis_overlay, vis_windows
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+The visualizer follows the video's model with the same places. Its paint callback runs in any viewport because eframe's glow backend shares one GL context between windows. Full screen in the main window draws only the visualizer and returns before the other panels.
+
+### src/main.rs · take_drops, drop_window
+- refers-to: src/main.rs :: take_drops, drop_window, dropped, drop_pending
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+A dropped folder opens as the card. Dropped songs with no card open open their folder; with a card open they ask: copy into the card or one of its folders, or open their folder instead. Copies run on a thread and report back through `dropped`, which refreshes the card. A dropped video goes to the same song picker as Add a music video, with the song guessed from the file name ("Artist - Song (Official Video)").
+
+### src/main.rs · set_mini
+- refers-to: src/main.rs :: mini, set_mini
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+The mini player hides the top bar, the sidebar and the page, keeps the player panel, shrinks the window to 1000 by 124 with a 640 by 124 minimum and keeps it on top. Leaving it restores 1280 by 820 and the 980 by 640 minimum.
+
+### src/main.rs · the Settings window
+- refers-to: src/main.rs :: settings_tab, update "Settings"
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+Appearance became the first of four tabs so Spotify, music videos and tags each have a findable home; the top bar's link icon opens the Spotify tab. The Theme menu left the top bar for the Appearance tab, which gave the search room. Blur is enabled only for a picture or the album art, the two backgrounds it changes.
 
 ## src/ui.rs
 
@@ -111,6 +160,13 @@ Every column puts its controls on one 56 px row (the left one from 1 px, the mid
 - logged: v0.2.0 · 21 December 2026
 
 egui cannot blur what is behind a panel, so the background is blurred once, when it is chosen (a 120 px copy through a Gaussian blur, stretched by the GPU), and the panels are translucent over it. The texture is cached in egui's memory under the key of its source and blur, so it is made once per picture. Glass is on only when a background is shown; the panels' own frames are transparent then. `sheen` is a 1 px highlight along a panel's top edge.
+
+### src/ui.rs · the glass rim, fonts and dialogs
+- refers-to: src/ui.rs :: panel, sheen, visuals_backdrop, world_fonts, install_fonts, dialog, brand_mark_for
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+The first glass was a dark panel at 55 percent over a dark gradient, which looked opaque, and its highlight was a band that read as a slab. Now the fill is the panel colour lightly frosted at up to 92 percent of the Glass slider, the backdrops are brighter, and the highlight is only the rim: the panel's rounded outline drawn in fourteen clipped bands that fade from bright at the top to nothing about 84 px down. Classic themes get a backdrop painted from their own panel, accent and link colours, so glass works in every theme. A light theme gets a white veil instead of black dimming, a dark rim and the light brand mark; the hero card always uses the dark mark and white text, since its gradient is always vivid. Inter has no Hangul, Kana or Han, so `world_fonts` appends the system's own fallback font for each script, one file on macOS (Arial Unicode covers all three). Every pop-up goes through `dialog`: no egui title bar (whose title used the 24 px heading font), a 16 px title, a close button, Esc, centred near the top.
 
 ### src/ui.rs · backgrounds, Mono and light accents
 - refers-to: src/ui.rs :: Backdrop::Colour, solid, greyed, thumbnail, ink_on; src/main.rs :: backgrounds, upload_backgrounds
@@ -171,11 +227,11 @@ Replaced by `places`: CARDIFY_FFMPEG_DIR, the ffmpeg folder beside the app (Wind
 The old `length` read only the duration from ffmpeg's report (`// ffmpeg prints "Duration: 00:03:25.40" when asked about a file`). ffprobe's flat output now gives the first video stream's size, pixel aspect, rotation (side data, or the old rotate tag), frame rate, the duration and whether any sound stream exists; when ffprobe is missing, the same comes from ffmpeg's report. ffmpeg turns rotated video upright by itself, so a sideways rotation swaps the width and height.
 
 ### src/video.rs · Player
-- refers-to: src/video.rs :: Player::open, Player::show
+- refers-to: src/video.rs :: Player::open, Player::tick, Player::view, Player::sound_only
 - kind: rationale
 - logged: v0.2.0 · 21 December 2026
 
-Removed comments: `// the picture and the sound are both sped up or slowed down by ffmpeg, so the voice keeps its pitch` (still true: setpts and atempo) and `// pictures follow the sound; a video without sound uses the screen's clock`. Now: frames come out at the video's own rate up to 60 and up to 1280 px on the long side, RGB. The clock is the sound's position while the sound plays, then the screen's clock from there, so the last frames play after the sound ends; a video with no sound starts no sound process at all. Frames that are late are read and dropped, never shown late. A seek or speed change reopens the processes with the first probe.
+Removed comments: `// the picture and the sound are both sped up or slowed down by ffmpeg, so the voice keeps its pitch` (still true: setpts and atempo) and `// pictures follow the sound; a video without sound uses the screen's clock`. Now: frames come out at the video's own rate up to 60 and up to 1280 px on the long side, RGB. The clock is the sound's position while the sound plays, then the screen's clock from there, so the last frames play after the sound ends; a video with no sound starts no sound process at all. Frames that are late are read and dropped, never shown late. A seek or speed change reopens the processes with the first probe. `show`, which drew its own floating egui window, was split: `tick` advances the clock and the texture once a frame, and `view` draws the picture and its bar into whatever area it is given, so the same player shows in the page, a window, picture in picture or full screen. Sound only reopens at the same spot without the picture process.
 
 ## src/visualizer.rs
 
