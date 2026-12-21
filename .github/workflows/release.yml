@@ -4,14 +4,15 @@ name: Release
 # with Cardify's own LGPL ffmpeg, then publishes them on a release for the tag
 # with the FFmpeg source beside them. Either push a tag (git push origin v0.2.0),
 # or run this from the Actions tab and give it the tag to publish: the release
-# makes the tag at the commit it was built from.
+# makes the tag at the commit it was built from. A tag with a hyphen, such as
+# v0.2.0-rc.1, is published as a pre-release for testing.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: The tag to publish, e.g. v0.1.0 (made at this commit if it isn't there yet)
+        description: The tag to publish, e.g. v0.2.0, or v0.2.0-rc.1 for a test pre-release (made at this commit if it isn't there yet)
         required: true
 
 permissions:
@@ -132,6 +133,8 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ contains(env.TAG, '-') }}
           name: Cardify ${{ env.TAG }}
           body_path: .github/RELEASE_NOTES.md
           files: dist/*
