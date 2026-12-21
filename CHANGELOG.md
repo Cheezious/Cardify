@@ -3,9 +3,9 @@
 ## 0.2.0
 
 ### New
-- A new look: the Studio theme (black, violet and green, green accent) is the default for a new install, with Aurora and Ember beside the classic themes. A theme you saved before still opens as saved.
-- Liquid glass panels over a blurred background: the theme's gradient, the playing song's album art, or your own picture. Glass, blur and dim each have a slider.
-- Appearance (the gear, or File > Appearance): theme, accent colour (eight swatches or any colour), background, glass, Row or Carousel for the albums on Home, and on Linux the desktop's title bar.
+- A new look: the Studio theme (black, violet and green, green accent) is the default for a new install, with Aurora, Ember and Mono (black and white) beside the classic themes. A theme you saved before still opens as saved.
+- Liquid glass panels over a blurred background: the theme's gradient, the playing song's album art, one colour from a swatch, or pictures you upload. Uploads are copied into a gallery of thumbnails (right-click one to remove it), and a Black and white switch applies to every background. Glass, blur and dim each have a slider.
+- Appearance (the gear, or File > Appearance): theme, accent colour (nine swatches, white included, or any colour; text on a light accent turns dark), background, glass, Row or Carousel for the albums on Home, and on Linux the desktop's title bar.
 - Home opens with your card's name, Play all and Shuffle, and the recently played albums as a row or a carousel.
 - Visualizer: 26 visualizers driven by the song that is playing.
 - Menus: on macOS in the system menu bar; on Windows and Linux in Cardify's own title bar with minimise, maximise and close. Keyboard shortcuts for the menu items.

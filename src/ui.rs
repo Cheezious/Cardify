@@ -10,10 +10,16 @@ pub const LINE_2: Color32 = Color32::from_rgb(58, 58, 70);
 pub const TEXT: Color32 = Color32::from_rgb(246, 246, 249);
 pub const MUTED: Color32 = Color32::from_rgb(118, 118, 132);
 pub const ACCENT: Color32 = Color32::from_rgb(52, 222, 150);
-pub const ACCENTS: [(&str, [u8; 3]); 8] = [
+pub const ACCENTS: [(&str, [u8; 3]); 9] = [
     ("Green", [52, 222, 150]), ("Mint", [94, 234, 212]), ("Violet", [167, 105, 255]), ("Pink", [255, 77, 141]),
     ("Orange", [255, 128, 64]), ("Amber", [251, 191, 36]), ("Blue", [76, 140, 255]), ("Red", [244, 63, 94]),
+    ("White", [240, 240, 240]),
 ];
+
+pub fn ink_on(c: Color32) -> Color32 {
+    let light = 0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32;
+    if light > 170.0 { Color32::from_rgb(12, 12, 14) } else { Color32::WHITE }
+}
 pub const BLUE: Color32 = Color32::from_rgb(76, 92, 255);
 pub const VIOLET: Color32 = Color32::from_rgb(164, 77, 255);
 pub const ORANGE: Color32 = Color32::from_rgb(255, 110, 64);
@@ -123,6 +129,11 @@ pub fn palette(theme: &str) -> Option<Palette> {
             raised: Color32::from_rgb(66, 38, 36), accent: Color32::from_rgb(255, 112, 80),
             hero: [Color32::from_rgb(200, 64, 60), ORANGE, Color32::from_rgb(240, 160, 110)],
         }),
+        "Mono" => Some(Palette {
+            ground: Color32::from_rgb(8, 8, 8), surface: Color32::from_rgb(20, 20, 20), field: Color32::from_rgb(32, 32, 32),
+            raised: Color32::from_rgb(38, 38, 38), accent: Color32::from_rgb(240, 240, 240),
+            hero: [Color32::from_rgb(34, 34, 34), Color32::from_rgb(92, 92, 92), Color32::from_rgb(170, 170, 170)],
+        }),
         _ => None,
     }
 }
@@ -136,6 +147,7 @@ pub fn themed(theme: &str) -> Option<egui::Visuals> {
     v.extreme_bg_color = p.field;
     v.code_bg_color = p.field;
     v.selection.bg_fill = p.accent;
+    v.selection.stroke = Stroke::new(1.0_f32, ink_on(p.accent));
     let lift = |c: Color32, n: u8| Color32::from_rgb(c.r().saturating_add(n), c.g().saturating_add(n), c.b().saturating_add(n));
     v.widgets.inactive.bg_fill = p.raised;
     v.widgets.inactive.weak_bg_fill = p.raised;
@@ -151,17 +163,17 @@ pub fn themed(theme: &str) -> Option<egui::Visuals> {
 }
 
 #[derive(Clone, PartialEq)]
-pub enum Backdrop { Theme, Plain, Cover, Picture(std::path::PathBuf) }
+pub enum Backdrop { Theme, Plain, Cover, Picture(std::path::PathBuf), Colour([u8; 3]) }
 
 #[derive(Clone, PartialEq)]
 pub struct Prefs {
     pub backdrop: Backdrop, pub glass: f32, pub carousel: bool, pub visualizer: usize,
-    pub accent: Option<[u8; 3]>, pub blur: f32, pub dim: f32, pub desktop_frame: bool,
+    pub accent: Option<[u8; 3]>, pub blur: f32, pub dim: f32, pub desktop_frame: bool, pub grey: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { backdrop: Backdrop::Theme, glass: 0.55, carousel: false, visualizer: 4, accent: None, blur: 7.0, dim: 0.35, desktop_frame: false }
+        Prefs { backdrop: Backdrop::Theme, glass: 0.55, carousel: false, visualizer: 4, accent: None, blur: 7.0, dim: 0.35, desktop_frame: false, grey: false }
     }
 }
 
@@ -175,6 +187,11 @@ impl Prefs {
                 ("backdrop", "none") => prefs.backdrop = Backdrop::Plain,
                 ("backdrop", "cover") => prefs.backdrop = Backdrop::Cover,
                 ("picture", path) if !path.is_empty() => prefs.backdrop = Backdrop::Picture(path.into()),
+                ("colour", v) => {
+                    let n: Vec<u8> = v.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                    if n.len() == 3 { prefs.backdrop = Backdrop::Colour([n[0], n[1], n[2]]); }
+                }
+                ("monochrome", v) => prefs.grey = v == "yes",
                 ("glass", v) => prefs.glass = v.parse::<f32>().unwrap_or(0.55).clamp(0.15, 0.95),
                 ("albums", v) => prefs.carousel = v == "carousel",
                 ("visualizer", v) => prefs.visualizer = v.parse::<usize>().map_or(4, |n| n.saturating_sub(1)),
@@ -197,10 +214,12 @@ impl Prefs {
             Backdrop::Plain => "backdrop=none\n".to_string(),
             Backdrop::Cover => "backdrop=cover\n".to_string(),
             Backdrop::Picture(path) => format!("picture={}\n", path.display()),
+            Backdrop::Colour([r, g, b]) => format!("colour={r} {g} {b}\n"),
         };
         let accent = self.accent.map_or(String::new(), |[r, g, b]| format!("accent={r} {g} {b}\n"));
-        format!("{backdrop}{accent}glass={}\nblur={}\ndim={}\nalbums={}\nvisualizer={}\ntitlebar={}\n", self.glass, self.blur, self.dim,
-            if self.carousel { "carousel" } else { "row" }, self.visualizer + 1, if self.desktop_frame { "desktop" } else { "own" })
+        format!("{backdrop}{accent}glass={}\nblur={}\ndim={}\nalbums={}\nvisualizer={}\ntitlebar={}\nmonochrome={}\n", self.glass, self.blur, self.dim,
+            if self.carousel { "carousel" } else { "row" }, self.visualizer + 1, if self.desktop_frame { "desktop" } else { "own" },
+            if self.grey { "yes" } else { "no" })
     }
 }
 
@@ -238,8 +257,30 @@ pub fn theme_backdrop(theme: &str) -> Option<egui::ColorImage> {
             (Color32::from_rgb(233, 140, 110), 0.18, -0.05, 0.5), (Color32::from_rgb(206, 72, 62), 0.82, 0.08, 0.5),
             (Color32::from_rgb(242, 160, 96), 0.5, 0.02, 0.3), (Color32::from_rgb(34, 18, 20), 0.5, 1.05, 0.55),
         ])),
+        "Mono" => Some(painted(Color32::from_rgb(4, 4, 4), &[
+            (Color32::from_rgb(78, 78, 78), 0.15, 0.05, 0.5), (Color32::from_rgb(30, 30, 30), 0.6, 0.55, 0.5),
+            (Color32::from_rgb(120, 120, 120), 0.95, 0.95, 0.42),
+        ])),
         _ => None,
     }
+}
+
+pub fn solid([r, g, b]: [u8; 3]) -> egui::ColorImage {
+    let lift = |c: u8| c.saturating_add(26);
+    painted(Color32::from_rgb(r, g, b), &[(Color32::from_rgb(lift(r), lift(g), lift(b)), 0.2, 0.0, 0.6)])
+}
+
+pub fn greyed(mut picture: egui::ColorImage) -> egui::ColorImage {
+    for p in picture.pixels.iter_mut() {
+        let l = (0.299 * p.r() as f32 + 0.587 * p.g() as f32 + 0.114 * p.b() as f32) as u8;
+        *p = Color32::from_rgba_premultiplied(l, l, l, p.a());
+    }
+    picture
+}
+
+pub fn thumbnail(path: &std::path::Path) -> Option<egui::ColorImage> {
+    let picture = image::open(path).ok()?.thumbnail(96, 60).to_rgba8();
+    Some(egui::ColorImage::from_rgba_unmultiplied([picture.width() as usize, picture.height() as usize], picture.as_raw()))
 }
 
 pub fn blurred(bytes: &[u8], sigma: f32) -> Option<egui::ColorImage> {

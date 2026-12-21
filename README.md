@@ -37,7 +37,7 @@
     <td width="25%" valign="top"><h3>The card is the library</h3>Open a card or a folder and play. Playlists, likes, play counts and tags are saved on the card, so they travel with it.</td>
     <td width="25%" valign="top"><h3>Music videos</h3>Videos play at their own size, frame rate and orientation, in step with their sound, through Cardify's own LGPL FFmpeg.</td>
     <td width="25%" valign="top"><h3>26 visualizers</h3>Shaders written for Cardify, driven by a live spectrum of the song: bass, mids, treble and every kick.</td>
-    <td width="25%" valign="top"><h3>Your look</h3>Three glass themes and seven classic ones, any accent colour, and a background of your own picture or the album art.</td>
+    <td width="25%" valign="top"><h3>Your look</h3>Four glass themes (Mono is black and white) and seven classic ones, any accent colour, and a background of your own pictures, one colour or the album art, in colour or black and white.</td>
   </tr>
 </table>
 
@@ -55,7 +55,7 @@
     <td width="50%" valign="top">
       <img src="docs/images/cardify-aurora.jpg" alt="Cardify in the Aurora theme: purple and pink glass panels, a hero card and recently played albums in a carousel with arrows and dots" width="100%">
       <br><sub>The Aurora theme with the albums in a carousel.</sub>
-      <h3>Liquid glass</h3>Panels are glass over a blurred background: the theme's gradient, the playing song's cover, or any picture. Glass, blur and dim each have a slider.
+      <h3>Liquid glass</h3>Panels are glass over a blurred background: the theme's gradient, the playing song's cover, one colour from a swatch, or pictures you upload, which Cardify keeps in a gallery of its own. A switch shows any of them in black and white. Glass, blur and dim each have a slider.
     </td>
   </tr>
   <tr>

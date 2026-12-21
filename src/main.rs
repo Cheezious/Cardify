@@ -274,7 +274,7 @@ const GENRES: &[&str] = &[
     "Soundtrack", "Instrumental", "Experimental",
 ];
 
-const THEMES: [&str; 10] = ["Studio", "Aurora", "Ember", "Spotify", "Dark", "Light", "Midnight", "Forest", "Rose", "Custom"];
+const THEMES: [&str; 11] = ["Studio", "Aurora", "Ember", "Mono", "Spotify", "Dark", "Light", "Midnight", "Forest", "Rose", "Custom"];
 
 // Mac and Linux use HOME, Windows uses USERPROFILE
 fn home() -> PathBuf {
@@ -314,6 +314,35 @@ struct Look {
 fn look_file() -> PathBuf { home().join(".card-player-look") }
 
 fn prefs_file() -> PathBuf { home().join(".card-player-style") }
+
+fn backgrounds_dir() -> PathBuf { home().join(".cardify-backgrounds") }
+
+fn backgrounds() -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = fs::read_dir(backgrounds_dir()).into_iter().flatten().flatten().map(|e| e.path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "jpeg"].contains(&e.to_lowercase().as_str())))
+        .collect();
+    found.sort();
+    found
+}
+
+fn upload_backgrounds() -> Option<PathBuf> {
+    let picked = rfd::FileDialog::new().add_filter("Picture", &["png", "jpg", "jpeg"]).pick_files()?;
+    fs::create_dir_all(backgrounds_dir()).ok()?;
+    let mut last = None;
+    for src in picked {
+        let Some(name) = src.file_name() else { continue };
+        let mut dest = backgrounds_dir().join(name);
+        let mut n = 2;
+        while dest.exists() {
+            let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("background");
+            let ext = src.extension().and_then(|s| s.to_str()).unwrap_or("png");
+            dest = backgrounds_dir().join(format!("{stem} {n}.{ext}"));
+            n += 1;
+        }
+        if fs::copy(&src, &dest).is_ok() { last = Some(dest); }
+    }
+    last
+}
 
 fn load_prefs() -> ui::Prefs {
     ui::Prefs::from_text(&fs::read_to_string(prefs_file()).unwrap_or_default())
@@ -768,6 +797,7 @@ struct App {
     tap: visualizer::Tap,
     visual: visualizer::Visualizer,
     show_about: bool,
+    thumbs: HashMap<PathBuf, Option<egui::TextureHandle>>,
     queue: Vec<usize>,
     now: Option<usize>,
     shuffle: bool,
@@ -823,7 +853,7 @@ impl App {
             // a remembered card starts as "missing", so it loads as soon as it's found
             missing: !card.as_os_str().is_empty(),
             _stream: stream, handle, sink: None, root: card, songs: vec![], covers: HashMap::new(),
-            art_picks: HashMap::new(), icons: HashMap::new(), playlist_icons: HashMap::new(), rename_text: String::new(), rename_for: String::new(), spotify_links: HashMap::new(), linked: None, spotify_text: String::new(), spotify_rx, spotify_tx, client_id, token, login_open: false, link_for: None, show_missing: false, liked: HashSet::new(), view: View::All, suggestions: vec![], suggest_sig: (0, 0, 0, 0, 0), suggest_nonce: 0, colours: load_colours(), look: load_look(), show_colours: false, prefs: load_prefs(), tap: visualizer::tap(), visual: visualizer::Visualizer::new(load_prefs().visualizer), show_about: false, search: String::new(), length: 0.0, seek_len: 0.0, last_seek: None, playlists: BTreeMap::new(), playlist_order: vec![], side_sel: None, side_rename: None, side_text: String::new(), new_name: String::new(), moves: HashMap::new(), move_text: String::new(), genres: HashMap::new(), genre_text: String::new(), album_artist: String::new(),
+            art_picks: HashMap::new(), icons: HashMap::new(), playlist_icons: HashMap::new(), rename_text: String::new(), rename_for: String::new(), spotify_links: HashMap::new(), linked: None, spotify_text: String::new(), spotify_rx, spotify_tx, client_id, token, login_open: false, link_for: None, show_missing: false, liked: HashSet::new(), view: View::All, suggestions: vec![], suggest_sig: (0, 0, 0, 0, 0), suggest_nonce: 0, colours: load_colours(), look: load_look(), show_colours: false, prefs: load_prefs(), tap: visualizer::tap(), visual: visualizer::Visualizer::new(load_prefs().visualizer), show_about: false, thumbs: HashMap::new(), search: String::new(), length: 0.0, seek_len: 0.0, last_seek: None, playlists: BTreeMap::new(), playlist_order: vec![], side_sel: None, side_rename: None, side_text: String::new(), new_name: String::new(), moves: HashMap::new(), move_text: String::new(), genres: HashMap::new(), genre_text: String::new(), album_artist: String::new(),
             theme: load_theme(), queue: vec![],
             now: None, shuffle: false, repeat: false, volume: 0.8, speed: 1.0, scan: None, scanned: false, media_hold: None, glow: None, controls_w: 0.0, right_w: 0.0, videos: HashMap::new(), clips: vec![], fixes: HashMap::new(), removing: None, untagged: None, video_tx, video_rx,
             status: "Insert your card, then open it.".into(),
@@ -2632,16 +2662,19 @@ impl App {
     fn backdrop(&mut self, ctx: &egui::Context) -> bool {
         let shade = if self.prefs.backdrop == ui::Backdrop::Theme { self.prefs.dim * 0.4 } else { self.prefs.dim };
         let sigma = self.prefs.blur;
+        let grey = self.prefs.grey;
+        let tone = move |picture: Option<egui::ColorImage>| if grey { picture.map(ui::greyed) } else { picture };
         let shown = match self.prefs.backdrop.clone() {
             ui::Backdrop::Plain => false,
-            ui::Backdrop::Theme => ui::paint_backdrop(ctx, &format!("theme {}", self.theme), || ui::theme_backdrop(&self.theme), shade),
-            ui::Backdrop::Picture(path) => ui::paint_backdrop(ctx, &format!("picture {} {sigma}", path.display()), || fs::read(&path).ok().and_then(|b| ui::blurred(&b, sigma)), shade),
+            ui::Backdrop::Theme => ui::paint_backdrop(ctx, &format!("theme {} {grey}", self.theme), || tone(ui::theme_backdrop(&self.theme)), shade),
+            ui::Backdrop::Colour(rgb) => ui::paint_backdrop(ctx, &format!("colour {rgb:?} {grey}"), || tone(Some(ui::solid(rgb))), self.prefs.dim * 0.4),
+            ui::Backdrop::Picture(path) => ui::paint_backdrop(ctx, &format!("picture {} {sigma} {grey}", path.display()), || tone(fs::read(&path).ok().and_then(|b| ui::blurred(&b, sigma))), shade),
             ui::Backdrop::Cover => match self.now {
                 Some(i) => {
                     let (art, path) = (self.songs[i].art, self.songs[i].path.clone());
-                    ui::paint_backdrop(ctx, &format!("cover {art} {sigma}"), || cover_bytes(&path).and_then(|b| ui::blurred(&b, sigma)), shade)
+                    ui::paint_backdrop(ctx, &format!("cover {art} {sigma} {grey}"), || tone(cover_bytes(&path).and_then(|b| ui::blurred(&b, sigma))), shade)
                 }
-                None => ui::paint_backdrop(ctx, &format!("theme {}", self.theme), || ui::theme_backdrop(&self.theme), shade),
+                None => ui::paint_backdrop(ctx, &format!("theme {} {grey}", self.theme), || tone(ui::theme_backdrop(&self.theme)), shade),
             },
         };
         ui::set_glass(ctx, shown.then_some(self.prefs.glass));
@@ -2656,6 +2689,7 @@ impl App {
         let mut look = if self.theme == "Custom" { custom(self.colours) } else { visuals(&self.theme) };
         if let (Some([r, g, b]), true) = (self.prefs.accent, self.theme != "Custom") {
             look.selection.bg_fill = egui::Color32::from_rgb(r, g, b);
+            look.selection.stroke.color = ui::ink_on(look.selection.bg_fill);
         }
         ctx.set_visuals(look);
         if ui::palette(&self.theme).is_some() {
@@ -2897,7 +2931,7 @@ impl eframe::App for App {
         self.spotify_done();
         self.spotify_window(ctx);
         let mut pick_picture = false;
-        egui::Window::new("Appearance").open(&mut self.show_colours).resizable(false).default_width(430.0).show(ctx, |ui| {
+        egui::Window::new("Appearance").open(&mut self.show_colours).resizable(false).default_width(470.0).show(ctx, |ui| {
             let mut prefs_changed = false;
             let heading = |ui: &mut egui::Ui, text: &str| { ui.add_space(4.0); ui.label(egui::RichText::new(text).font(ui::strong(13.5)).color(ui.visuals().strong_text_color())); };
             heading(ui, "Theme");
@@ -2930,9 +2964,60 @@ impl eframe::App for App {
                         prefs_changed = true;
                     }
                 }
-                let mine = matches!(self.prefs.backdrop, ui::Backdrop::Picture(_));
-                if ui.selectable_label(mine, "Your picture...").on_hover_text("Any PNG or JPEG, shown blurred behind the glass panels").clicked() { pick_picture = true; }
+                let flat = match self.prefs.backdrop { ui::Backdrop::Colour(rgb) => Some(rgb), _ => None };
+                if ui.selectable_label(flat.is_some(), "Colour").on_hover_text("One colour behind the glass").clicked() {
+                    self.prefs.backdrop = ui::Backdrop::Colour(flat.unwrap_or([18, 40, 34]));
+                    prefs_changed = true;
+                }
+                let mut rgb = flat.unwrap_or([18, 40, 34]);
+                if ui.color_edit_button_srgb(&mut rgb).on_hover_text("Pick the background colour").changed() {
+                    self.prefs.backdrop = ui::Backdrop::Colour(rgb);
+                    prefs_changed = true;
+                }
             });
+            prefs_changed |= ui.checkbox(&mut self.prefs.grey, "Black and white").on_hover_text("Shows the background, your pictures and album art in black and white").changed();
+            ui.add_space(2.0);
+            ui.label(egui::RichText::new("Your pictures").color(ui.visuals().weak_text_color()));
+            let mut pictures = backgrounds();
+            if let ui::Backdrop::Picture(path) = &self.prefs.backdrop {
+                if !pictures.contains(path) { pictures.insert(0, path.clone()); }
+            }
+            let mut remove = None;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                for path in &pictures {
+                    let texture = self.thumbs.entry(path.clone()).or_insert_with(|| ui::thumbnail(path).map(|t| ui.ctx().load_texture(format!("thumb {}", path.display()), t, egui::TextureOptions::LINEAR)));
+                    let (spot, hit) = ui.allocate_exact_size(egui::vec2(72.0, 46.0), egui::Sense::click());
+                    let on = self.prefs.backdrop == ui::Backdrop::Picture(path.clone());
+                    match texture {
+                        Some(t) => {
+                            let [w, h] = t.size().map(|n| n as f32);
+                            let k = (spot.width() / w).max(spot.height() / h);
+                            let (u, v) = (spot.width() / (w * k) / 2.0, spot.height() / (h * k) / 2.0);
+                            let uv = egui::Rect::from_min_max(egui::pos2(0.5 - u, 0.5 - v), egui::pos2(0.5 + u, 0.5 + v));
+                            egui::Image::new(egui::load::SizedTexture::new(t.id(), spot.size())).uv(uv).rounding(6.0).paint_at(ui, spot);
+                        }
+                        None => { ui.painter().rect_filled(spot, 6.0, ui.visuals().faint_bg_color); }
+                    }
+                    let edge = if on { egui::Stroke::new(2.0_f32, ui.visuals().selection.bg_fill) } else if hit.hovered() { egui::Stroke::new(1.0_f32, ui.visuals().strong_text_color()) } else { egui::Stroke::new(1.0_f32, ui.visuals().widgets.noninteractive.bg_stroke.color) };
+                    ui.painter().rect_stroke(spot, 6.0, edge);
+                    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    let hit = hit.on_hover_text(format!("{name}\nRight-click to remove"));
+                    if hit.clicked() { self.prefs.backdrop = ui::Backdrop::Picture(path.clone()); prefs_changed = true; }
+                    hit.context_menu(|ui| { if ui.button("Remove from Cardify").clicked() { remove = Some(path.clone()); ui.close_menu(); } });
+                }
+                let (spot, hit) = ui.allocate_exact_size(egui::vec2(72.0, 46.0), egui::Sense::click());
+                let ink = if hit.hovered() { ui.visuals().strong_text_color() } else { ui.visuals().weak_text_color() };
+                ui.painter().rect_stroke(spot, 6.0, egui::Stroke::new(1.0_f32, ink));
+                ui::paint(ui.painter(), egui::Rect::from_center_size(spot.center(), egui::vec2(18.0, 18.0)), ui::Icon::Plus, ink);
+                if hit.on_hover_text("Upload pictures: any PNG or JPEG, shown blurred behind the glass. Cardify keeps its own copy").clicked() { pick_picture = true; }
+            });
+            if let Some(path) = remove {
+                if path.starts_with(backgrounds_dir()) { let _ = fs::remove_file(&path); }
+                self.thumbs.remove(&path);
+                if self.prefs.backdrop == ui::Backdrop::Picture(path) { self.prefs.backdrop = ui::Backdrop::Theme; }
+                prefs_changed = true;
+            }
             egui::Grid::new("glass_settings").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
                 ui.label("Glass");
                 prefs_changed |= ui.add(egui::Slider::new(&mut self.prefs.glass, 0.15..=0.95).show_value(false))
@@ -2989,7 +3074,7 @@ impl eframe::App for App {
             });
         });
         if pick_picture {
-            if let Some(path) = rfd::FileDialog::new().add_filter("Picture", &["png", "jpg", "jpeg"]).pick_file() {
+            if let Some(path) = upload_backgrounds() {
                 self.prefs.backdrop = ui::Backdrop::Picture(path);
                 self.save_prefs();
             }
@@ -3107,7 +3192,7 @@ impl eframe::App for App {
                     } else if ui::icon_button(ui, Icon::Refresh, 34.0, false).on_hover_text(format!("Reload the card ({shortcut})")).clicked() {
                         self.refresh();
                     }
-                    if ui::icon_button(ui, Icon::Gear, 34.0, self.show_colours).on_hover_text("Look: colours, the play button's icons, and the progress bar").clicked() { self.show_colours = !self.show_colours; }
+                    if ui::icon_button(ui, Icon::Gear, 34.0, self.show_colours).on_hover_text("Appearance: theme, accent colour, background pictures and glass").clicked() { self.show_colours = !self.show_colours; }
                     if ui::icon_button(ui, Icon::Link, 34.0, false).on_hover_text("Spotify: sign in, or link a playlist to its Spotify page").clicked() {
                         self.link_for = match &self.view { View::Playlist(name) => Some(name.clone()), _ => self.playlists.keys().next().cloned() };
                         if self.link_for.is_none() { self.status = "Create a playlist first, then link it.".into(); }
@@ -3174,12 +3259,13 @@ impl eframe::App for App {
             {
                 // left: what's playing. Click the cover for the album, the name for the song, an artist for all their songs
                 let left_w = rects[0].width();
-                cols[0].add_space(1.0);
+                cols[0].add_space(((rects[0].height() - 56.0) / 2.0).max(0.0));
                 cols[0].allocate_ui_with_layout(egui::vec2(left_w, 56.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let Some(i) = now_song else {
                         let mark = ui::brand_mark(ctx);
-                        ui.add(egui::Image::new(egui::load::SizedTexture::new(mark.id(), egui::vec2(52.0, 45.0))));
+                        ui.add_sized([56.0, 56.0], egui::Image::new(egui::load::SizedTexture::new(mark.id(), egui::vec2(52.0, 45.0))));
                         ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
                             ui.label(egui::RichText::new("Nothing playing").font(ui::strong(15.0)).color(ui.visuals().strong_text_color()));
                             ui.label(egui::RichText::new(&self.status).color(ui.visuals().weak_text_color()));
                         });

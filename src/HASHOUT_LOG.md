@@ -112,6 +112,13 @@ Every column puts its controls on one 56 px row (the left one from 1 px, the mid
 
 egui cannot blur what is behind a panel, so the background is blurred once, when it is chosen (a 120 px copy through a Gaussian blur, stretched by the GPU), and the panels are translucent over it. The texture is cached in egui's memory under the key of its source and blur, so it is made once per picture. Glass is on only when a background is shown; the panels' own frames are transparent then. `sheen` is a 1 px highlight along a panel's top edge.
 
+### src/ui.rs · backgrounds, Mono and light accents
+- refers-to: src/ui.rs :: Backdrop::Colour, solid, greyed, thumbnail, ink_on; src/main.rs :: backgrounds, upload_backgrounds
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+Uploaded pictures are copied into `~/.cardify-backgrounds`, so a picture still shows after the original is moved, and the gallery is that folder's PNG and JPEG files. Remove deletes only Cardify's copy; a picture chosen before uploads existed (a path elsewhere) is listed first and is never deleted. Thumbnails are loaded once per path and kept in `App::thumbs`. `greyed` is applied after the blur and is part of the cache key, so switching black and white makes one new texture. A solid colour is drawn as the colour with a faint lift in one corner, so the glass sheen still reads over it. A white accent would put white text on white chips, so `ink_on` picks dark text for any accent brighter than 170 luma, in the glass themes and when an accent is chosen over a classic theme.
+
 ### src/ui.rs · icons
 - refers-to: src/ui.rs :: paint
 - kind: rationale
