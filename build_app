@@ -101,7 +101,23 @@ case "$os" in
     ;;
   Linux)
     say "the installers"
-    if [ -n "$FORMATS" ]; then cargo packager --release --formats "$FORMATS"; else cargo packager --release --formats deb,appimage; fi
+    formats="${FORMATS:-deb,appimage}"
+    case "$formats" in
+      *appimage*)
+        machine="$(uname -m)"
+        tools="$HOME/.cache/.cargo-packager/AppImage"
+        mkdir -p "$tools"
+        for pair in \
+          "AppRun-$machine https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-$machine" \
+          "linuxdeploy-$machine.AppImage https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy/linuxdeploy-$machine.AppImage" \
+          "linuxdeploy-plugin-appimage.AppImage https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-$machine.AppImage"; do
+          file="${pair%% *}"
+          [ -s "$tools/$file" ] || curl -fsSL --retry 3 -o "$tools/$file" "${pair#* }"
+          chmod 755 "$tools/$file"
+        done
+        ;;
+    esac
+    cargo packager --release --formats "$formats"
     say "the portable archive"
     folder="dist/packages/Cardify-$version-linux-$arch"
     rm -rf "$folder"

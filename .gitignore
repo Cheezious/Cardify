@@ -34,3 +34,6 @@ Cardify-*.zip
 Cardify-*-windows-x64/
 # the LGPL ffmpeg build and the packages from build_app
 dist/
+# Android signing keys never go in the repository
+*.keystore
+*.jks

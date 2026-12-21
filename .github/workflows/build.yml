@@ -1,0 +1,196 @@
+name: Build
+
+# Builds every package of Cardify: macOS, Linux and Windows with Cardify's own
+# LGPL ffmpeg, and Android. The Android build is then installed and opened in an
+# emulator, and the run fails if Cardify is not running half a minute later.
+# Called by ci.yml on every push and pull request and by release.yml on a tag;
+# each package is kept as a download on the run.
+on:
+  workflow_call:
+    secrets:
+      ANDROID_KEYSTORE_B64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+
+jobs:
+  ffmpeg:
+    name: LGPL ffmpeg (${{ matrix.target }})
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        target: [linux-x64, windows-x64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: dist/ffmpeg
+          key: ffmpeg-${{ matrix.target }}-${{ hashFiles('ffmpeg/source.env', 'ffmpeg/build.sh') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: sudo apt-get update && sudo apt-get install -y nasm mingw-w64 xz-utils
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: bash ffmpeg/build.sh ${{ matrix.target }} dist/ffmpeg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-${{ matrix.target }}
+          path: dist/ffmpeg
+
+  macos:
+    name: macOS (Apple silicon)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        with:
+          path: dist/ffmpeg
+          key: ffmpeg-macos-arm64-${{ hashFiles('ffmpeg/source.env', 'ffmpeg/build.sh') }}
+      - run: cargo install cargo-packager --locked
+      # build_app builds the LGPL ffmpeg when it is not cached, makes Cardify.app, signs it ad hoc and puts it in a .dmg
+      - run: ./build_app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/packages/*.dmg
+          if-no-files-found: error
+
+  linux:
+    name: Linux (x64)
+    needs: ffmpeg
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libgtk-3-dev libxkbcommon-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libwayland-dev libfuse2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
+        with:
+          name: ffmpeg-linux-x64
+          path: dist/ffmpeg
+      - run: chmod +x dist/ffmpeg/ffmpeg dist/ffmpeg/ffprobe
+      - run: cargo install cargo-packager --locked
+      - run: ./build_app --formats deb,appimage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            dist/packages/*.deb
+            dist/packages/*.AppImage
+            dist/packages/*.tar.gz
+          if-no-files-found: error
+
+  windows:
+    name: Windows (x64)
+    needs: ffmpeg
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
+        with:
+          name: ffmpeg-windows-x64
+          path: dist/ffmpeg
+      - run: cargo install cargo-packager --locked
+      # build_app.bat makes the NSIS setup .exe, the .msi and the portable zip, each with the LGPL ffmpeg
+      - run: .\build_app.bat
+        shell: cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/packages/*.exe
+            dist/packages/*.msi
+            dist/packages/*-portable.zip
+          if-no-files-found: error
+
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: android
+      - run: cargo install cargo-apk --locked
+      - name: The Android platform and build tools
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+      # a release key from the repository's secrets when there is one, so each build installs over the last;
+      # otherwise a key made for this run only
+      - name: The signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/cardify.keystore"
+            echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          else
+            pass="$(openssl rand -hex 16)"
+            keytool -genkeypair -keystore "$RUNNER_TEMP/cardify.keystore" -alias cardify -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$pass" -keypass "$pass" -dname "CN=Cardify" > /dev/null 2>&1
+            echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$pass" >> "$GITHUB_ENV"
+          fi
+          echo "CARGO_APK_RELEASE_KEYSTORE=$RUNNER_TEMP/cardify.keystore" >> "$GITHUB_ENV"
+      - name: Build the APK
+        working-directory: android
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          cargo apk build --release
+      - name: Name it
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          mkdir -p dist/packages
+          cp android/target/release/apk/Cardify.apk "dist/packages/Cardify-$version-android.apk"
+          ls -la dist/packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/packages/*.apk
+          if-no-files-found: error
+
+  android-launch:
+    name: Android (opened in an emulator)
+    needs: android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android
+          path: apk
+      - name: Hardware acceleration for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none
+          script: |
+            adb install -r apk/*.apk
+            adb shell pm grant local.cardify android.permission.READ_MEDIA_AUDIO || true
+            adb shell am start -W -n local.cardify/android.app.NativeActivity
+            sleep 30
+            adb exec-out screencap -p > android-screen.png
+            adb logcat -d > android-logcat.txt
+            adb shell pidof local.cardify
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-launch
+          path: |
+            android-screen.png
+            android-logcat.txt
