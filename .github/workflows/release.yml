@@ -1,8 +1,8 @@
 name: Release
 
-# Builds every package through build.yml (macOS, Windows and Linux with Cardify's
-# own LGPL ffmpeg, and Android, opened in an emulator first), then publishes them
-# on a release for the tag with the FFmpeg source beside them. Either push a tag (git push origin v0.2.0),
+# Publishes the packages the CI run already built and tested for this commit,
+# with the FFmpeg source beside them; only when no CI run passed for the commit
+# does it build them here through build.yml. Either push a tag (git push origin v0.2.0),
 # or run this from the Actions tab and give it the tag to publish: the release
 # makes the tag at the commit it was built from. A tag with a hyphen, such as
 # v0.2.0-rc.1, is published as a pre-release for testing.
@@ -17,26 +17,61 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 env:
   TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
 jobs:
+  passed:
+    name: Find the CI run that passed for this commit
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId -q '.[0].databaseId')
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          if [ -n "$run" ]; then echo "Publishing the packages CI built and tested in run $run"; else echo "No passed CI run for $GITHUB_SHA, building here"; fi
+
   build:
+    needs: passed
+    if: needs.passed.outputs.run == ''
     uses: ./.github/workflows/build.yml
     secrets: inherit
 
   publish:
     name: Publish the release
-    needs: build
+    needs: [passed, build]
+    if: always() && needs.passed.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - if: needs.passed.outputs.run != ''
+        uses: actions/download-artifact@v4
         with:
           pattern: "{macos,linux,windows,android}"
           path: dist
           merge-multiple: true
+          run-id: ${{ needs.passed.outputs.run }}
+          github-token: ${{ github.token }}
+      - if: needs.passed.outputs.run == ''
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "{macos,linux,windows,android}"
+          path: dist
+          merge-multiple: true
+      - name: Check every package is here
+        run: |
+          ls -la dist
+          missing=0
+          for want in '*.dmg' '*.deb' '*.AppImage' '*.tar.gz' '*.exe' '*.msi' '*-portable.zip' '*.apk'; do
+            ls dist/$want >/dev/null 2>&1 || { echo "Missing $want"; missing=1; }
+          done
+          exit $missing
       # the LGPL asks that the source of the shipped ffmpeg be offered beside it: the exact tarball, checked
       - name: Attach the FFmpeg source and licence
         run: |

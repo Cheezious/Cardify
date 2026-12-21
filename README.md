@@ -171,7 +171,7 @@ To build the Android APK yourself: install the Android SDK and NDK, `rustup targ
 | `android/` | The Android package: its manifest settings, launcher icons and lock file |
 | `.github/workflows/build.yml` | Builds all four systems and opens the APK in an emulator |
 | `.github/workflows/ci.yml` | Runs the build on every push and pull request |
-| `.github/workflows/release.yml` | On a tag: the build, then the release with the FFmpeg source beside the packages |
+| `.github/workflows/release.yml` | On a tag: publishes the packages from the CI run that passed for that commit, with the FFmpeg source beside them; builds them only if no CI run passed |
 | `src/HASHOUT_LOG.md` | The map of the code, and why things are the way they are |
 
 ## Credits

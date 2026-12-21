@@ -348,3 +348,12 @@ All three media permissions are granted before launch so no permission dialog co
 - logged: v0.2.0 · 21 December 2026
 
 On the emulator Android refused to load libcardify.so: `dlopen failed: cannot locate symbol "__cxa_pure_virtual"`. Oboe is C++ and oboe-sys by default leaves its 17 C++ runtime symbols for the app to supply; the library named no C++ runtime, so nothing supplied them, on arm64 and x86_64 alike. Turning on cpal's `oboe-shared-stdcxx` (which turns on oboe's `shared-stdcxx`) makes the library need libc++_shared.so, and cargo-apk copies that file from the NDK into the APK. Checked against the NDK's API 26 system libraries plus the bundled libc++_shared.so: every symbol resolves except `copy_file_range` and `getrandom`, which Rust's std references weakly and falls back from when absent. The earlier check only listed NEEDED libraries, which is why this was missed.
+
+## .github/workflows/release.yml · reuse
+
+### passed, build, publish
+- refers-to: .github/workflows/release.yml :: jobs
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+A tag ran the whole build a second time, FFmpeg and the emulator included, although CI had just built and tested the same commit. The `passed` job now asks for the newest successful ci.yml run on the tag's commit; when there is one, `build` is skipped and `publish` downloads that run's macos, linux, windows and android artifacts with `run-id` (needs `actions: read`). Only a commit with no passed CI run is built here. Before publishing, each of .dmg, .deb, .AppImage, .tar.gz, .exe, .msi, -portable.zip and .apk must be present.
