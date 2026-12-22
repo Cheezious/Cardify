@@ -37,7 +37,7 @@
     <td width="25%" valign="top"><h3>The card is the library</h3>Open a card or a folder, or drop songs onto the window, and play. Playlists, likes and play counts are kept in one <code>cardify.txt</code> on the card, so they travel with it.</td>
     <td width="25%" valign="top"><h3>Music videos</h3>Videos play right in the app, in their own window, as picture in picture or full screen, at their own size and frame rate, or as sound only, through Cardify's own LGPL FFmpeg.</td>
     <td width="25%" valign="top"><h3>26 visualizers</h3>Shaders written for Cardify, driven by a live spectrum of the song: bass, mids, treble and every kick.</td>
-    <td width="25%" valign="top"><h3>Your look</h3>Four glass themes (Mono is black and white) and seven classic ones, any accent colour, and a background of your own pictures, one colour or the album art, in colour or black and white.</td>
+    <td width="25%" valign="top"><h3>Your look</h3>Five glass themes (Mono is black and white) and seven classic ones, any accent colour, and a background of your own pictures, one colour or the album art, in colour or black and white.</td>
   </tr>
 </table>
 
@@ -80,7 +80,7 @@
   <tr>
     <td width="33%" valign="top"><h4>Library</h4>Home · Made For You · Liked songs · Recently played · Recent albums · Most played · Albums · Artists · Music videos · folders on the card · Wrapped by year · playlists with pictures · ratings (Explicit, Mild, Clean, Instrumental) and genres · search</td>
     <td width="33%" valign="top"><h4>Playback</h4>Shuffle · repeat · 0.25x to 5x speed · 5 second skips, held to scan · number keys jump through the song · media keys on macOS, Windows and Linux · music videos in the app, in a window, picture in picture, full screen or sound only · the visualizers, likewise · the mini player</td>
-    <td width="33%" valign="top"><h4>Look</h4>Studio (default), Aurora, Ember, Mono, Spotify, Dark, Light, Midnight, Forest, Rose and Custom · nine accent swatches or any colour · glass, blur and dim in every theme · Carousel or Row on Home · your own play and pause icons · zoom with Cmd or Ctrl and plus or minus</td>
+    <td width="33%" valign="top"><h4>Look</h4>Studio (default), Liquid Glass (Apple's own glass on macOS 26 and later), Aurora, Ember, Mono, Spotify, Dark, Light, Midnight, Forest, Rose and Custom · nine accent swatches or any colour · glass, blur and dim in every theme · Carousel or Row on Home · your own play and pause icons · zoom with Cmd or Ctrl and plus or minus</td>
   </tr>
 </table>
 

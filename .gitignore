@@ -37,3 +37,5 @@ dist/
 # Android signing keys never go in the repository
 *.keystore
 *.jks
+# the log build.sh leaves behind
+build-log.txt

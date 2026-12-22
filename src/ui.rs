@@ -25,6 +25,17 @@ pub const VIOLET: Color32 = Color32::from_rgb(164, 77, 255);
 pub const ORANGE: Color32 = Color32::from_rgb(255, 110, 64);
 
 pub fn install_fonts(ctx: &egui::Context) {
+    ctx.set_fonts(font_definitions());
+    let mut style = (*ctx.style()).clone();
+    style.text_styles.insert(egui::TextStyle::Heading, strong(24.0));
+    style.text_styles.insert(egui::TextStyle::Body, FontId::proportional(14.0));
+    style.text_styles.insert(egui::TextStyle::Button, FontId::proportional(14.0));
+    style.text_styles.insert(egui::TextStyle::Small, FontId::proportional(11.5));
+    style.spacing.scroll = egui::style::ScrollStyle::floating();
+    ctx.set_style(style);
+}
+
+pub fn font_definitions() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert("inter".into(), egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-Regular.ttf")));
     fonts.font_data.insert("inter-semibold".into(), egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-SemiBold.ttf")));
@@ -45,14 +56,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     let mut semibold = vec!["inter-semibold".to_string()];
     semibold.extend(fallback);
     fonts.families.insert(FontFamily::Name("semibold".into()), semibold);
-    ctx.set_fonts(fonts);
-    let mut style = (*ctx.style()).clone();
-    style.text_styles.insert(egui::TextStyle::Heading, strong(24.0));
-    style.text_styles.insert(egui::TextStyle::Body, FontId::proportional(14.0));
-    style.text_styles.insert(egui::TextStyle::Button, FontId::proportional(14.0));
-    style.text_styles.insert(egui::TextStyle::Small, FontId::proportional(11.5));
-    style.spacing.scroll = egui::style::ScrollStyle::floating();
-    ctx.set_style(style);
+    fonts
 }
 
 fn world_fonts() -> Vec<std::path::PathBuf> {
@@ -240,7 +244,7 @@ impl Prefs {
                 ("monochrome", v) => prefs.grey = v == "yes",
                 ("glass", v) => prefs.glass = v.parse::<f32>().unwrap_or(0.55).clamp(0.15, 0.95),
                 ("albums", v) => prefs.carousel = v == "carousel",
-                ("visualizer", v) => prefs.visualizer = v.parse::<usize>().map_or(4, |n| n.saturating_sub(1)),
+                ("visualizer", v) => prefs.visualizer = v.parse::<usize>().map_or(4,|n| n.saturating_sub(1)),
                 ("accent", v) => {
                     let n: Vec<u8> = v.split_whitespace().filter_map(|x| x.parse().ok()).collect();
                     prefs.accent = (n.len() == 3).then(|| [n[0], n[1], n[2]]);

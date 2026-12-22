@@ -357,3 +357,12 @@ On the emulator Android refused to load libcardify.so: `dlopen failed: cannot lo
 - logged: v0.2.0 · 21 December 2026
 
 A tag ran the whole build a second time, FFmpeg and the emulator included, although CI had just built and tested the same commit. The `passed` job now asks for the newest successful ci.yml run on the tag's commit; when there is one, `build` is skipped and `publish` downloads that run's macos, linux, windows and android artifacts with `run-id` (needs `actions: read`). Only a commit with no passed CI run is built here. Before publishing, each of .dmg, .deb, .AppImage, .tar.gz, .exe, .msi, -portable.zip and .apk must be present.
+
+## src/glass.rs · merged from the owner's 0.1.1
+
+### font, install, visuals, accent
+- refers-to: src/glass.rs, src/main.rs :: App::update, App::plain_theme, App::clear_color, ui.rs :: font_definitions
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+The owner's Liquid Glass theme puts an NSGlassEffectView behind a see-through window. In 0.2.0 it is one of the themes: when the real glass is installed Cardify skips its own backdrop and only draws its panels; anywhere else the theme uses the painted backdrop. `font` rebuilt the font list from egui's defaults, which would have dropped the Korean, Japanese and Chinese fallbacks, so it now puts San Francisco in front of `ui::font_definitions()` and takes it out again when another theme is chosen. `sheet` and `open` went: `ui::glass_panel` draws the panels. The theme's pink is set as the selection colour in `plain_theme`, which every pill and slider reads.

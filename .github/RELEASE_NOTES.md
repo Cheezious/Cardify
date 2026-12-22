@@ -9,6 +9,7 @@ Cardify plays the music on a music card (the kind with a microSD card in it), or
 - **Every script.** Korean, Japanese, Chinese and other scripts show in their own letters.
 - **Android.** An APK for Android 8 and newer. Allow it to read your music, then Open card lists the phone's storage and memory cards. Songs, playlists, the visualizer and every theme work; music videos are desktop only for now.
 - **Real installers and menus.** A .dmg, a Windows setup and .msi, a .deb and an AppImage, plus portable builds for Windows and Linux. The menus are in the macOS menu bar, and in Cardify's own title bar on Windows and Linux.
+- **Liquid Glass**, by the original author: a theme that puts Apple's own glass behind the window on macOS 26 and later, with see-through panes floating on it. Elsewhere it falls back to Cardify's painted glass.
 - Linux no longer crashes when playing a song on a desktop without a session D-Bus. Media keys work on Windows.
 
 **Which file is for my computer?**

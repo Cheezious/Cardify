@@ -37,6 +37,11 @@
 - Android: the app opens. The APK now carries the C++ runtime its sound library needs; without it Android refused to load Cardify at all.
 - Android: a refused permission request no longer stops the app, and the reason for any stop is written to the Android log under the tag Cardify.
 
+## 0.1.1
+
+- Liquid Glass, a theme by the original author: Apple's own glass behind a see-through window on macOS 26 and later. In 0.2.0 it sits with the other themes in Settings; on older systems, Windows, Linux and Android it uses Cardify's painted glass.
+- `build.sh` installs what a Mac is missing, builds Cardify and opens it.
+
 ## 0.1.0
 
 The first release: the card or any folder as the library, playlists and likes kept on the card, music videos, Made For You, Wrapped, Spotify links and themes.

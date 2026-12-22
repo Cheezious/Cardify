@@ -4,6 +4,7 @@ mod spotify;
 mod ui;
 mod video;
 mod visualizer;
+mod glass;
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(target_os = "android")]
@@ -283,7 +284,7 @@ const GENRES: &[&str] = &[
     "Soundtrack", "Instrumental", "Experimental",
 ];
 
-const THEMES: [&str; 11] = ["Studio", "Aurora", "Ember", "Mono", "Spotify", "Dark", "Light", "Midnight", "Forest", "Rose", "Custom"];
+const THEMES: [&str; 12] = ["Studio", "Liquid Glass", "Aurora", "Ember", "Mono", "Spotify", "Dark", "Light", "Midnight", "Forest", "Rose", "Custom"];
 
 // Mac and Linux use HOME, Windows uses USERPROFILE
 fn home() -> PathBuf {
@@ -451,6 +452,7 @@ fn spotify() -> egui::Visuals {
 fn visuals(name: &str) -> egui::Visuals {
     use egui::Color32 as C;
     if name == "Spotify" { return spotify(); }
+    if name == glass::NAME { return glass::visuals(); }
     if let Some(v) = ui::themed(name) { return v; }
     let (mut v, colors) = match name {
         "Light" => return egui::Visuals::light(),
@@ -1858,7 +1860,7 @@ impl App {
         let empty = self.suggestions.is_empty();
         if below && empty { return None; }
         // the cards and the Play all buttons are drawn in the accent, like the rest of the app
-        let accent = accent_of(self.colours);
+        let accent = self.accent();
         if !below {
             let text = if empty {
                 "Play a few songs and this fills up."
@@ -1917,7 +1919,7 @@ impl App {
                     self.refresh_suggestions();
                 }
                 if !self.suggestions.is_empty() {
-                    if ui.add(egui::Button::new(egui::RichText::new(format!("{}  Play all", self.look.play_icon)).color(egui::Color32::BLACK)).fill(accent_of(self.colours))).clicked() {
+                    if ui.add(egui::Button::new(egui::RichText::new(format!("{}  Play all", self.look.play_icon)).color(egui::Color32::BLACK)).fill(self.accent())).clicked() {
                         self.queue = self.visible();
                         if let Some(&i) = self.queue.first() { self.play(i); }
                     }
@@ -3034,8 +3036,13 @@ impl App {
         let _ = fs::write(prefs_file(), self.prefs.to_text());
     }
 
+    fn accent(&self) -> egui::Color32 {
+        if self.theme == glass::NAME { glass::accent() } else { accent_of(self.colours) }
+    }
+
     fn plain_theme(&self, ctx: &egui::Context) {
         let mut look = if self.theme == "Custom" { custom(self.colours) } else { visuals(&self.theme) };
+        if self.theme == glass::NAME { look.selection.bg_fill = glass::accent(); }
         if let (Some([r, g, b]), true) = (self.prefs.accent, self.theme != "Custom") {
             look.selection.bg_fill = egui::Color32::from_rgb(r, g, b);
             look.selection.stroke.color = ui::ink_on(look.selection.bg_fill);
@@ -3243,6 +3250,11 @@ impl App {
 }
 
 impl eframe::App for App {
+    // see-through only when there is real glass behind the window to show
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        if self.theme == glass::NAME && glass::installed() { [0.0; 4] } else { [0.07, 0.08, 0.11, 1.0] }
+    }
+
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         if self.sink.as_ref().is_some_and(|s| s.empty()) {
             // a number-key jump that made the song end at once ran past the real end of the file
@@ -3593,7 +3605,14 @@ impl eframe::App for App {
         #[cfg(target_os = "android")]
         if let Some(dir) = android::folder_window(ctx) { self.open(dir); }
         chrome::about(ctx, &mut self.show_about);
-        let glassy = self.backdrop(ctx);
+        glass::font(ctx, self.theme == glass::NAME);
+        if self.theme == glass::NAME { glass::install(); }
+        let glassy = if self.theme == glass::NAME && glass::installed() {
+            ui::set_glass(ctx, Some(self.prefs.glass));
+            true
+        } else {
+            self.backdrop(ctx)
+        };
         let ground = if glassy { egui::Color32::TRANSPARENT } else { ctx.style().visuals.panel_fill };
         egui::TopBottomPanel::top("top")
             .frame(egui::Frame::none().fill(ground).inner_margin(egui::Margin { left: 18.0, right: 16.0, top: 12.0, bottom: 4.0 }))
@@ -4570,7 +4589,8 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_icon(app_icon()).with_app_id("cardify").with_title("Cardify")
             .with_inner_size([1280.0, 820.0]).with_min_inner_size([980.0, 640.0])
-            .with_decorations(!chrome::uses_own_frame(load_prefs().desktop_frame)),
+            .with_decorations(!chrome::uses_own_frame(load_prefs().desktop_frame))
+            .with_transparent(cfg!(target_os = "macos")),
         ..Default::default()
     };
     eframe::run_native("Cardify", options, Box::new(|cc| {
