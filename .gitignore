@@ -32,6 +32,8 @@ rustc-ice-*.txt
 Cardify-*.zip
 # the folder the Windows release is zipped from
 Cardify-*-windows-x64/
+# the log build.sh leaves behind
+build-log.txt
 # the LGPL ffmpeg build and the packages from build_app
 dist/
 # Android signing keys never go in the repository
