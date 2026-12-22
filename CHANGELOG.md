@@ -7,7 +7,8 @@
 - Liquid glass panels in every theme, over a blurred background: the theme's gradient, the playing song's album art, one colour from a swatch, or pictures you upload. Uploads are copied into a gallery of thumbnails (right-click one to remove it), and a Black and white switch applies to every background. Glass, blur and dim each have a slider; a light theme gets a light veil, so text stays readable.
 - Settings (the gear, Cmd or Ctrl+comma, or File > Settings) with four tabs: Appearance (theme, accent colour with nine swatches or any colour, background, glass, Carousel or Row on Home, and on Linux the desktop's title bar), Spotify (sign in and link playlists), Music videos (how to add them, and which FFmpeg plays them) and Tags.
 - Home opens with your card's name, Play all and Shuffle, and the recently played albums in a cover-flow carousel that loops, steps with the arrows, a swipe, a sideways scroll or a click on a side cover.
-- Visualizer: 26 visualizers driven by the song that is playing, on their page, full screen, in their own window or as picture in picture.
+- Visualizer: 31 visualizers driven by the song that is playing, on their page, full screen, in their own window or as picture in picture. Particle sphere, a folding sphere of dots, is the one a new install opens with.
+- Your own visualizers: make one from eight styles with your logo, picture, colours and movement, or add a shader file or pasted Shadertoy code, with a live preview. They can also be dropped onto the window.
 - Music videos play inside the app, and their bar sends them to their own window, picture in picture, full screen or sound only.
 - Drag and drop: drop songs to copy them onto the card (into any of its folders) or open the folder they came from; drop a folder to open it; drop a video to give a song its music video.
 - Mini player: just the player bar, on top of other windows (Cmd or Ctrl+Shift+M, or the button at the end of the bar).

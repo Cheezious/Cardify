@@ -366,3 +366,42 @@ A tag ran the whole build a second time, FFmpeg and the emulator included, altho
 - logged: v0.2.0 · 21 December 2026
 
 The owner's Liquid Glass theme puts an NSGlassEffectView behind a see-through window. In 0.2.0 it is one of the themes: when the real glass is installed Cardify skips its own backdrop and only draws its panels; anywhere else the theme uses the painted backdrop. `font` rebuilt the font list from egui's defaults, which would have dropped the Korean, Japanese and Chinese fallbacks, so it now puts San Francisco in front of `ui::font_definitions()` and takes it out again when another theme is chosen. `sheet` and `open` went: `ui::glass_panel` draws the panels. The theme's pink is set as the selection colour in `plain_theme`, which every pill and slider reads.
+
+## src/visualizer.rs · dots, stage and people's shaders
+
+### draw_dots, particles.vert, 28 to 30
+- refers-to: src/visualizer.rs :: Gpu::draw_dots, Gpu::draw, scene; assets/visualizers/particles.vert
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+The owner asked for the NCS particle sphere. A fragment shader cannot do it: the look is a sheet of dots pushed onto a sphere, bright where it folds over itself, so the dots are points placed in a vertex shader from `gl_VertexID` with no buffers, added together into the texture the next pass reads as `P`. Colour comes from how many overlap and the glow from that texture's mipmaps, which costs one `glGenerateMipmap` instead of a blur chain. Desktop OpenGL needs PROGRAM_POINT_SIZE, and compatibility contexts also POINT_SPRITE for `gl_PointCoord`; core contexts refuse the second, so the error is read and dropped. The dot size follows the drawing size and below one pixel its brightness drops instead, so a small window looks like a large one. `swell` is the bass on a damped spring in four sub-steps, stable at the 0.1 second cap on `dt`.
+
+### worked, editing
+- refers-to: src/visualizer.rs :: Gpu::draw
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+While a shader is being typed most of its states do not compile. The last one that did keeps drawing, so the preview never goes black between keystrokes. Outside the editor a broken shader shows its message on black. Only one of people's compiled programs is kept at a time.
+
+### toy
+- refers-to: src/visualizer.rs :: Visualizer::listen; src/own.rs :: shader
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+Shadertoy's sound texture is 512 by 2 with linear frequency and decibels from -100 to -30, and its shaders read it with `texelFetch`, so Cardify's 128 log bands would be wrong for them. Pasted code that has `mainImage` gets its own texture and real `i...` uniforms, not macros over R, T and the rest, because Shadertoy code often defines those names itself. `#line` keeps the compiler's line numbers equal to the pasted ones; its meaning is off by one between GLSL ES 3.0 and GLSL 1.40, so `adapt` rewrites it on desktop.
+
+## src/own.rs, src/own_ui.rs
+
+### files
+- refers-to: src/own.rs :: load, write, add_picture, free
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+Each visualizer is one file in `~/.cardify-visualizers`: a `.visual` of `key=value` lines, or the shader itself. Pictures are named, not given as paths, so the folder can be moved, and a name with a slash, backslash or colon is refused so a shared file cannot point elsewhere. Values are clamped on load. Pictures are shrunk to 1920 pixels when added, so choosing one never stalls a frame later. Files over 512 KB are not read. Saving waits until the pointer is up and typing has stopped, and also happens on leaving the page and on exit.
+
+### pulse ring's radius, own_design's radius
+- refers-to: src/visualizer.rs :: Visualizer::show, round_cover
+- kind: constraint
+- logged: v0.2.0 · 21 December 2026
+
+The picture in the middle is painted by egui over the shader, so its radius repeats the shader's own formula (27, 31 and own-design.frag). Change one and the other must change with it.

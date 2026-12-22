@@ -5,7 +5,7 @@
 <p align="center">
   <b>A music player for a memory card full of songs.</b><br>
   Plays the card or any folder, keeps your playlists on the card itself,<br>
-  plays music videos and 26 visualizers. No account, no upload, no library to import.</p>
+  plays music videos and 31 visualizers, and lets you add your own. No account, no upload, no library to import.</p>
 
 <p align="center">
   <img alt="version 0.2.0" src="https://img.shields.io/badge/version-0.2.0-eef0f4?style=flat-square">
@@ -36,7 +36,7 @@
   <tr>
     <td width="25%" valign="top"><h3>The card is the library</h3>Open a card or a folder, or drop songs onto the window, and play. Playlists, likes and play counts are kept in one <code>cardify.txt</code> on the card, so they travel with it.</td>
     <td width="25%" valign="top"><h3>Music videos</h3>Videos play right in the app, in their own window, as picture in picture or full screen, at their own size and frame rate, or as sound only, through Cardify's own LGPL FFmpeg.</td>
-    <td width="25%" valign="top"><h3>26 visualizers</h3>Shaders written for Cardify, driven by a live spectrum of the song: bass, mids, treble and every kick.</td>
+    <td width="25%" valign="top"><h3>31 visualizers</h3>Driven by a live spectrum of the song: bass, mids, treble and every kick. Make your own from a logo and a picture, or add a shader.</td>
     <td width="25%" valign="top"><h3>Your look</h3>Five glass themes (Mono is black and white) and seven classic ones, any accent colour, and a background of your own pictures, one colour or the album art, in colour or black and white.</td>
   </tr>
 </table>
@@ -48,9 +48,9 @@
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/images/cardify-viz.jpg" alt="The Visualizer page showing Spectrum halo, a ring of bright spectrum bars, reacting to the song in the player bar" width="100%">
-      <br><sub>Spectrum halo, one of the 26, reacting to the song.</sub>
-      <h3>Visualizers</h3>Liquid chrome, Neon tunnel, Glow orb, Fluid smoke, Lava lamp and 21 more. Pick one from the list or step through with the arrows; Cardify remembers it. Play it full screen, in its own window, or as picture in picture on top of everything else.
+      <img src="docs/images/cardify-viz.jpg" alt="The Visualizer page showing Particle sphere: a sphere of blue dots folding over itself like silk, reacting to the song in the player bar" width="100%">
+      <br><sub>Particle sphere, one of the 31, reacting to the song.</sub>
+      <h3>Visualizers</h3>Particle sphere, Pulse ring, Liquid chrome, Neon tunnel, Fluid smoke, Lava lamp and 25 more. Pick one from the list or step through with the arrows; Cardify remembers it. Play it full screen, in its own window, or as picture in picture on top of everything else.
     </td>
     <td width="50%" valign="top">
       <img src="docs/images/cardify-aurora.jpg" alt="Cardify in the Aurora theme: purple and pink glass panels, a hero card and recently played albums in a carousel with arrows and dots" width="100%">
@@ -65,6 +65,13 @@
       <h3>Albums and playlists</h3>Large headers with Play and Shuffle; drag songs and playlists into the order you want, and give a playlist its own picture.
     </td>
     <td width="50%" valign="top">
+      <img src="docs/images/cardify-own-viz.jpg" alt="Making a visualizer: a ring of green and white spectrum bars around the album art over a dark blue picture, with a panel of styles, pictures, colours and sliders beside it" width="100%">
+      <br><sub>Making a visualizer, with the song playing in it.</sub>
+      <h3>Your own visualizers</h3>Pick one of eight styles, put your logo or the album art in the middle and your picture behind it, choose the colours, and set how it moves. Or add a shader: a <code>.frag</code> or <code>.glsl</code> file, or code pasted from Shadertoy.
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top">
       <h3>Made For You and Wrapped</h3>Suggestions from what you play, and a yearly Wrapped of your favourite artists, albums and songs, kept on the card.
       <h3>Mini player</h3>One button, or Cmd or Ctrl+Shift+M, shrinks Cardify to just the player bar, kept on top of your other windows.
       <h3>Spotify links</h3>Settings > Spotify signs in and links a playlist to its Spotify page, to match it against the songs on your card and bring its cover in.
@@ -86,6 +93,16 @@
 
 Formats: MP3, M4A (AAC), WAV, FLAC and Ogg songs; MP4, MOV, M4V, MKV, WebM, AVI and MPG videos.
 
+## Your own visualizers
+
+On the Visualizer page, press **+**:
+
+- **Make your own** opens a panel beside the running visualizer. Styles: Particle sphere, Spectrum ring, Liquid ring, Dot bloom, Wings, Skyline, Waveform and Hex tunnel. The middle can be the album art, nothing or your picture; the background can be dark, the album art or your picture. Dropping a picture onto the window works too: a logo with a clear background goes in the middle, any other picture goes behind.
+- **Add a shader file** takes `.frag`, `.glsl` and `.fs` files; dropping one on the window does the same.
+- **Paste or write a shader** opens an editor that runs the code as you type and shows what is wrong with it. Shadertoy code works as pasted: `iChannel0` is the song, laid out as Shadertoy lays out sound, and `iTime`, `iResolution`, `iTimeDelta` and `iFrame` are set. A shader made of several Shadertoy buffers, or one that needs its textures, does not. Cardify's own inputs are listed in [`assets/visualizers/README.md`](assets/visualizers/README.md).
+
+They are kept in `.cardify-visualizers` in your home folder, one file each, and pictures you add are copied into it. To share a shader, or a look that uses no pictures, send its file. Someone else's shader is a program for the graphics card: it cannot read your files, but a badly written one can make the picture stutter or freeze.
+
 ## Music videos and FFmpeg
 
 Drag a video onto Cardify, or press Add a music video on the Music videos page, and pick the song it belongs to; or use a song's ••• menu. Either way it is copied into the card's `videos` folder. Videos already in a Videos or Music Videos folder show up by themselves, matched to a song named like the file. A video plays inside the app like the visualizer, and its bar pops it out into its own window, picture in picture, full screen (double-click works too, Esc leaves), or sound only. They play through FFmpeg, run as a separate program.
@@ -101,7 +118,7 @@ Settings has four tabs: Appearance (theme, accent, background, glass), Spotify, 
 ## Under the hood
 
 - **App:** one Rust program; the window is [egui](https://github.com/emilk/egui) through eframe on OpenGL, sound is rodio.
-- **Visualizers:** GLSL fragment shaders in [`assets/visualizers`](assets/visualizers), drawn in an egui paint callback; the spectrum comes from a tap on the sound, an FFT and 128 log-spaced bands.
+- **Visualizers:** GLSL fragment shaders in [`assets/visualizers`](assets/visualizers), drawn in an egui paint callback; the spectrum comes from a tap on the sound, an FFT and 128 log-spaced bands. The spheres draw up to 160,000 dots a frame on the graphics card. [`src/own.rs`](src/own.rs) keeps the ones people add.
 - **Video:** [`src/video.rs`](src/video.rs) probes with ffprobe and decodes with ffmpeg; pictures follow the sound's clock.
 - **Look:** [`src/ui.rs`](src/ui.rs) holds the themes, the glass and every icon, drawn in code.
 - **Menus:** [`src/chrome.rs`](src/chrome.rs), with [muda](https://github.com/tauri-apps/muda) for the macOS menu bar.
@@ -164,8 +181,8 @@ To build the Android APK yourself: install the Android SDK and NDK, `rustup targ
 
 | Path | What it is |
 |---|---|
-| `src/` | The app: `main.rs` (library and pages), `ui.rs` (themes, glass, icons), `chrome.rs` (menus, title bar), `video.rs`, `visualizer.rs`, `spotify.rs` |
-| `assets/` | The icon, the Inter fonts and the 26 visualizer shaders |
+| `src/` | The app: `main.rs` (library and pages), `ui.rs` (themes, glass, icons), `chrome.rs` (menus, title bar), `video.rs`, `visualizer.rs`, `own.rs` and `own_ui.rs` (people's own visualizers), `glass.rs` (macOS glass), `spotify.rs` |
+| `assets/` | The icon, the Inter fonts and the 31 visualizers' shaders |
 | `ffmpeg/` | The pinned FFmpeg source and the LGPL-only build |
 | `macos/`, `linux/` | What the packages carry for each system |
 | `android/` | The Android package: its manifest settings, launcher icons and lock file |
@@ -176,7 +193,7 @@ To build the Android APK yourself: install the Android SDK and NDK, `rustup targ
 
 ## Credits
 
-Cardify is made by [@Cheezious](https://github.com/Cheezious), with contributions from others. Version 0.2.0's interface, video, visualizer and packaging work is by [@nodemode-ai](https://github.com/nodemode-ai). The visualizers were written for Cardify. The type is [Inter](https://rsms.me/inter/).
+Cardify is made by [@Cheezious](https://github.com/Cheezious), with contributions from others. Version 0.2.0's interface, video, visualizer and packaging work is by [@nodemode-ai](https://github.com/nodemode-ai). The visualizers were written for Cardify; three of them follow [NCS4JS](https://github.com/androidprod/NCS4JS), [GLSLAudioVisualizer](https://github.com/ZiZIGY/GLSLAudioVisualizer) and [yue](https://github.com/SnowballSH/yue), credited in [`NOTICE.md`](NOTICE.md), and Particle sphere was inspired by the look of [NCS_Spectrum_GLava](https://github.com/Roonil/NCS_Spectrum_GLava). The type is [Inter](https://rsms.me/inter/).
 
 ## License
 
