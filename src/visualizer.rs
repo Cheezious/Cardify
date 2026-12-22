@@ -5,14 +5,16 @@ use rodio::Source;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub const NAMES: [&str; 26] = [
+pub const NAMES: [&str; 27] = [
     "Liquid chrome", "Neon tunnel", "Glow orb", "Gradient mesh", "Spectrum halo", "Voice ribbons", "Spectral hills",
     "Metaballs", "Glass cells", "Fluid smoke", "Kaleido bloom", "Ripples", "Pill equalizer", "Glow scope", "Silk",
     "Hex pulse", "Gyroid flight", "Orbit rings", "Halftone", "Lava lamp", "Lissajous", "Laser fan", "Dunes",
-    "Sound bubble", "Flow field", "Crystal",
+    "Sound bubble", "Flow field", "Crystal", "Pulse ring",
 ];
 
-const SOURCES: [&str; 26] = [
+pub const PULSE_RING: usize = 26;
+
+const SOURCES: [&str; 27] = [
     include_str!("../assets/visualizers/01-liquid-chrome.frag"), include_str!("../assets/visualizers/02-neon-tunnel.frag"),
     include_str!("../assets/visualizers/03-glow-orb.frag"), include_str!("../assets/visualizers/04-gradient-mesh.frag"),
     include_str!("../assets/visualizers/05-spectrum-halo.frag"), include_str!("../assets/visualizers/06-voice-ribbons.frag"),
@@ -26,6 +28,7 @@ const SOURCES: [&str; 26] = [
     include_str!("../assets/visualizers/21-lissajous.frag"), include_str!("../assets/visualizers/22-laser-fan.frag"),
     include_str!("../assets/visualizers/23-dunes.frag"), include_str!("../assets/visualizers/24-sound-bubble.frag"),
     include_str!("../assets/visualizers/25-flow-field.frag"), include_str!("../assets/visualizers/26-crystal.frag"),
+    include_str!("../assets/visualizers/27-pulse-ring.frag"),
 ];
 
 const VERTEX: &str = "#version 300 es\nvoid main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0.,1.);}\n";
@@ -180,8 +183,9 @@ impl Visualizer {
         Inputs { t: self.start.elapsed().as_secs_f32(), e: self.energy, b, m, h, l, k: self.kick, data }
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, rect: egui::Rect, ring: &Tap) {
+    pub fn show(&mut self, ui: &mut egui::Ui, rect: egui::Rect, ring: &Tap, cover: Option<egui::TextureId>) {
         let inputs = self.listen(ring);
+        let (bass, kick) = (inputs.b, inputs.k);
         let gpu = self.gpu.clone();
         let index = self.current;
         let callback = egui_glow::CallbackFn::new(move |info, painter| {
@@ -191,8 +195,24 @@ impl Visualizer {
             }
         });
         ui.painter().add(egui::PaintCallback { rect, callback: Arc::new(callback) });
+        if let (Some(texture), PULSE_RING) = (cover, index) {
+            ui.painter().add(round_cover(texture, rect.center(), (0.19 + bass * 0.02 + kick * 0.025) * rect.size().min_elem()));
+        }
         ui.ctx().request_repaint();
     }
+}
+
+fn round_cover(texture: egui::TextureId, centre: egui::Pos2, radius: f32) -> egui::Mesh {
+    let mut mesh = egui::Mesh::with_texture(texture);
+    let white = egui::Color32::WHITE;
+    mesh.vertices.push(egui::epaint::Vertex { pos: centre, uv: egui::pos2(0.5, 0.5), color: white });
+    let steps = 96u32;
+    for n in 0..=steps {
+        let (sin, cos) = (n as f32 / steps as f32 * std::f32::consts::TAU).sin_cos();
+        mesh.vertices.push(egui::epaint::Vertex { pos: centre + egui::vec2(cos, sin) * radius, uv: egui::pos2(0.5 + cos * 0.5, 0.5 + sin * 0.5), color: white });
+    }
+    for n in 0..steps { mesh.indices.extend([0, n + 1, n + 2]); }
+    mesh
 }
 
 fn fft(re: &mut [f32], im: &mut [f32]) {

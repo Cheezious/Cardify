@@ -223,7 +223,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { backdrop: Backdrop::Theme, glass: 0.55, carousel: true, visualizer: 4, accent: None, blur: 7.0, dim: 0.22, desktop_frame: false, grey: false }
+        Prefs { backdrop: Backdrop::Theme, glass: 0.55, carousel: true, visualizer: crate::visualizer::PULSE_RING, accent: None, blur: 7.0, dim: 0.22, desktop_frame: false, grey: false }
     }
 }
 
@@ -244,7 +244,7 @@ impl Prefs {
                 ("monochrome", v) => prefs.grey = v == "yes",
                 ("glass", v) => prefs.glass = v.parse::<f32>().unwrap_or(0.55).clamp(0.15, 0.95),
                 ("albums", v) => prefs.carousel = v == "carousel",
-                ("visualizer", v) => prefs.visualizer = v.parse::<usize>().map_or(4,|n| n.saturating_sub(1)),
+                ("visualizer", v) => prefs.visualizer = v.parse::<usize>().map_or(crate::visualizer::PULSE_RING, |n| n.saturating_sub(1)),
                 ("accent", v) => {
                     let n: Vec<u8> = v.split_whitespace().filter_map(|x| x.parse().ok()).collect();
                     prefs.accent = (n.len() == 3).then(|| [n[0], n[1], n[2]]);

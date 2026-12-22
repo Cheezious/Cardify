@@ -4106,7 +4106,8 @@ impl App {
         ui.painter().rect_filled(rect, 14.0, egui::Color32::BLACK);
         if self.vis_place == video::Place::Inline {
             let tap = self.tap.clone();
-            self.visual.show(ui, rect.shrink(1.0), &tap);
+            let cover = self.now_cover(ui.ctx());
+            self.visual.show(ui, rect.shrink(1.0), &tap, cover);
             if hit.double_clicked() { ask = Some(video::Ask::Full); }
             if let Some(problem) = self.visual.failed() {
                 ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, format!("This visualizer couldn't start: {problem}"), egui::FontId::proportional(14.0), egui::Color32::WHITE);
@@ -4117,6 +4118,11 @@ impl App {
             if ui.put(back, egui::Button::new("Bring it back here").rounding(18.0)).clicked() { ask = Some(video::Ask::Inline); }
         }
         if let Some(ask) = ask { self.vis_ask(ui.ctx(), ask); }
+    }
+
+    fn now_cover(&mut self, ctx: &egui::Context) -> Option<egui::TextureId> {
+        let art = self.songs.get(self.now?)?.art;
+        self.texture(ctx, art).map(|t| t.id())
     }
 
     fn vis_ask(&mut self, ctx: &egui::Context, ask: video::Ask) {
@@ -4157,10 +4163,11 @@ impl App {
             if !self.vis_full { return false; }
             let mut ask = None;
             let tap = self.tap.clone();
+            let cover = self.now_cover(ctx);
             egui::CentralPanel::default().frame(egui::Frame::none().fill(egui::Color32::BLACK)).show(ctx, |ui| {
                 let rect = ui.max_rect();
                 let hit = ui.allocate_rect(rect, egui::Sense::click());
-                self.visual.show(ui, rect, &tap);
+                self.visual.show(ui, rect, &tap, cover);
                 if hit.double_clicked() { ask = Some(video::Ask::Full); }
                 ask = ask.or(Self::vis_overlay(ui, rect, place, true));
             });
@@ -4174,13 +4181,14 @@ impl App {
         let size = if place == video::Place::Pip { [400.0, 225.0] } else { [960.0, 540.0] };
         let mut builder = egui::ViewportBuilder::default().with_title("Cardify visualizer").with_inner_size(size).with_min_inner_size([240.0, 135.0]);
         if place == video::Place::Pip { builder = builder.with_always_on_top(); }
+        let cover = self.now_cover(ctx);
         let visual = &mut self.visual;
         let ask = ctx.show_viewport_immediate(id, builder, |vctx, _| {
             let mut ask = None;
             egui::CentralPanel::default().frame(egui::Frame::none().fill(egui::Color32::BLACK)).show(vctx, |ui| {
                 let rect = ui.max_rect();
                 let hit = ui.allocate_rect(rect, egui::Sense::click());
-                visual.show(ui, rect, &tap);
+                visual.show(ui, rect, &tap, cover);
                 if hit.double_clicked() { ask = Some(video::Ask::Full); }
                 ask = ask.or(Self::vis_overlay(ui, rect, place, full));
             });
