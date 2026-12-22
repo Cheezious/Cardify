@@ -11,29 +11,15 @@ fn white(a: u8) -> C { C::from_rgba_unmultiplied(255, 255, 255, a) }
 
 pub fn accent() -> C { C::from_rgb(250, 45, 72) }
 
-// a floating sheet, for the sidebar and the player
-pub fn sheet(round: f32) -> egui::Frame {
-    egui::Frame::none()
-        .fill(white(14))
-        .stroke(egui::Stroke::new(1.0_f32, white(28)))
-        .rounding(egui::Rounding::same(round))
-        .inner_margin(egui::Margin::same(14.0))
-        .outer_margin(egui::Margin::same(8.0))
-}
-
-// no box at all, for the top bar and the song list
-pub fn open() -> egui::Frame {
-    egui::Frame::none().inner_margin(egui::Margin::symmetric(18.0, 12.0))
-}
-
-// Apple's own system font, read from the Mac it runs on
-pub fn font(ctx: &egui::Context) {
-    static DONE: AtomicBool = AtomicBool::new(false);
-    if DONE.swap(true, Ordering::Relaxed) { return; }
-    let Ok(bytes) = std::fs::read("/System/Library/Fonts/SFNS.ttf") else { return };
-    let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert("sf".into(), egui::FontData::from_owned(bytes));
-    fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "sf".into());
+// Apple's own system font, read from the Mac it runs on, in front of Cardify's fonts
+pub fn font(ctx: &egui::Context, on: bool) {
+    static SHOWN: AtomicBool = AtomicBool::new(false);
+    if SHOWN.swap(on, Ordering::Relaxed) == on { return; }
+    let mut fonts = crate::ui::font_definitions();
+    if let (true, Ok(bytes)) = (on, std::fs::read("/System/Library/Fonts/SFNS.ttf")) {
+        fonts.font_data.insert("sf".into(), egui::FontData::from_owned(bytes));
+        fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "sf".into());
+    }
     ctx.set_fonts(fonts);
 }
 
@@ -45,7 +31,8 @@ pub fn visuals() -> egui::Visuals {
     v.window_stroke = egui::Stroke::new(1.0_f32, white(36));
     v.window_rounding = egui::Rounding::same(14.0);
     v.menu_rounding = egui::Rounding::same(12.0);
-    v.extreme_bg_color = white(18);
+    v.extreme_bg_color = C::from_black_alpha(84);
+    v.hyperlink_color = C::from_rgb(255, 118, 138);
     v.faint_bg_color = white(8);
     v.selection.bg_fill = white(30);
     v.selection.stroke = egui::Stroke::new(1.0_f32, C::from_rgb(255, 80, 105));

@@ -1,0 +1,48 @@
+# Changelog
+
+## 0.2.0
+
+### New
+- A new look: the Studio theme (black, violet and green, green accent) is the default for a new install, with Aurora, Ember and Mono (black and white) beside the classic themes. A theme you saved before still opens as saved.
+- Liquid glass panels in every theme, over a blurred background: the theme's gradient, the playing song's album art, one colour from a swatch, or pictures you upload. Uploads are copied into a gallery of thumbnails (right-click one to remove it), and a Black and white switch applies to every background. Glass, blur and dim each have a slider; a light theme gets a light veil, so text stays readable.
+- Settings (the gear, Cmd or Ctrl+comma, or File > Settings) with four tabs: Appearance (theme, accent colour with nine swatches or any colour, background, glass, Carousel or Row on Home, and on Linux the desktop's title bar), Spotify (sign in and link playlists), Music videos (how to add them, and which FFmpeg plays them) and Tags.
+- Home opens with your card's name, Play all and Shuffle, and the recently played albums in a cover-flow carousel that loops, steps with the arrows, a swipe, a sideways scroll or a click on a side cover.
+- Visualizer: 31 visualizers driven by the song that is playing, on their page, full screen, in their own window or as picture in picture. Particle sphere, a folding sphere of dots, is the one a new install opens with.
+- Your own visualizers: make one from eight styles with your logo, picture, colours and movement, or add a shader file or pasted Shadertoy code, with a live preview. They can also be dropped onto the window.
+- Music videos play inside the app, and their bar sends them to their own window, picture in picture, full screen or sound only.
+- Drag and drop: drop songs to copy them onto the card (into any of its folders) or open the folder they came from; drop a folder to open it; drop a video to give a song its music video.
+- Mini player: just the player bar, on top of other windows (Cmd or Ctrl+Shift+M, or the button at the end of the bar).
+- Korean, Japanese, Chinese and other scripts draw with the computer's own fonts, and names written in decomposed form (as macOS writes file names) are shown composed.
+- A card keeps everything Cardify saves in one `cardify.txt`; a card from 0.1.0 is folded into it the first time it opens. A card that can't be written to (a locked card, or Android's music folders) has its `cardify.txt` kept by Cardify on the device instead.
+- Android: an APK for Android 8 and newer, phones and tablets, with the storage permission asked for on first open and a folder list for the phone's storage and memory cards. Music videos, picture pickers and media keys are not on Android yet.
+- CI: every push and pull request builds the macOS, Windows, Linux and Android packages and opens the APK in an Android emulator; the packages are kept as downloads on each run, and a tag publishes them all.
+- Menus: on macOS in the system menu bar; on Windows and Linux in Cardify's own title bar with minimise, maximise and close. Keyboard shortcuts for the menu items.
+- The app icon on every system: the window, the Dock, the taskbar, the .exe and the Linux menu.
+- Installers: a .dmg for Mac, an NSIS setup .exe, an .msi and a portable zip for Windows, and a .deb, an AppImage and a portable archive for Linux, each with Cardify's own LGPL FFmpeg.
+- Root scripts: `cardify_oc_install`, `cardify` and `build_app`, with a `.bat` of each for Windows.
+
+### Improved
+- Music videos play at their own size, frame rate and orientation, with sharper pictures, and a video without sound plays to the end. Before, every video was squeezed to 640 by 360 at 24 frames a second.
+- Album and playlist pages have a large cover with Play and Shuffle; song rows have a play button on the left and their actions on the right.
+- Media keys work on Windows.
+- Songs missing tags are listed calmly under Tags to check instead of a yellow alert in the title bar.
+- The window keeps to a minimum of 980 by 640, and narrower windows fold the menus, hide the sidebar and stack the player bar rather than overlap.
+- The pop-up windows share one style: a title, a close button and Esc.
+
+### Fixed
+- Linux: playing a song no longer crashes Cardify on a desktop without a session D-Bus.
+- The forward 5 seconds button in the video window no longer runs past the end.
+- The Linux AppImage builds again: its launcher is installed with permissions every user can run.
+- The macOS build runs on GitHub's current Apple silicon machines.
+- Cardify opens when no speakers or headphones are found, and says so in the player bar instead of closing.
+- Android: the app opens. The APK now carries the C++ runtime its sound library needs; without it Android refused to load Cardify at all.
+- Android: a refused permission request no longer stops the app, and the reason for any stop is written to the Android log under the tag Cardify.
+
+## 0.1.1
+
+- Liquid Glass, a theme by the original author: Apple's own glass behind a see-through window on macOS 26 and later. In 0.2.0 it sits with the other themes in Settings; on older systems, Windows, Linux and Android it uses Cardify's painted glass.
+- `build.sh` installs what a Mac is missing, builds Cardify and opens it.
+
+## 0.1.0
+
+The first release: the card or any folder as the library, playlists and likes kept on the card, music videos, Made For You, Wrapped, Spotify links and themes.

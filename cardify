@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -e
+cd "$(dirname "$0")"
+
+usage() {
+  printf 'cardify %s · a music player for a memory card full of songs\n' "$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+  cat <<'EOF'
+
+usage: ./cardify [command] [options]
+
+  (none) | run        build if needed and open Cardify from this checkout
+  install [--yes]     the same as ./cardify_oc_install
+  build               release build into target/release/cardify
+  ffmpeg [target]     build Cardify's LGPL ffmpeg into dist/ffmpeg (host, linux-x64, windows-x64, macos-arm64, macos-x64)
+  app [options]       the installers for this system, the same as ./build_app
+  doctor              check Rust, cargo-packager and the ffmpeg Cardify will use
+  clean [--all]       remove build output (--all also dist/)
+  help                this text
+EOF
+}
+
+cmd="${1:-run}"
+[ $# -gt 0 ] && shift
+case "$cmd" in
+  run) export CARDIFY_FFMPEG_DIR="${CARDIFY_FFMPEG_DIR:-$PWD/dist/ffmpeg}"; exec cargo run --release -- "$@" ;;
+  install) exec ./cardify_oc_install "$@" ;;
+  build) exec cargo build --release "$@" ;;
+  ffmpeg) target="${1:-host}"; exec bash ffmpeg/build.sh "$target" "${2:-dist/ffmpeg}" ;;
+  app) exec ./build_app "$@" ;;
+  doctor)
+    printf 'rust:            %s\n' "$(cargo --version 2>/dev/null || echo missing)"
+    printf 'cargo-packager:  %s\n' "$(cargo packager --version 2>/dev/null || echo 'missing (./cardify_oc_install)')"
+    for f in dist/ffmpeg/ffmpeg "$(command -v ffmpeg 2>/dev/null || true)"; do
+      [ -n "$f" ] && [ -x "$f" ] && { printf 'ffmpeg:          %s (%s)\n' "$f" "$("$f" -hide_banner -version | head -n 1)"; break; }
+    done
+    [ -x dist/ffmpeg/ffmpeg ] || command -v ffmpeg >/dev/null 2>&1 || echo 'ffmpeg:          missing (./cardify ffmpeg); songs play, music videos need it'
+    ;;
+  clean) cargo clean; [ "${1:-}" = "--all" ] && rm -rf dist; echo "[cardify] cleaned" ;;
+  help|-h|--help) usage ;;
+  *) printf '[cardify] unknown command: %s\n\n' "$cmd"; usage; exit 2 ;;
+esac

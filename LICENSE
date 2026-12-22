@@ -1,0 +1,25 @@
+Cardify licence · TO BE COMPLETED BY THE COPYRIGHT HOLDER
+
+Copyright (c) 2026 [COPYRIGHT HOLDER: your name or GitHub handle]
+
+The owner of this repository has not yet chosen a licence for Cardify's own source
+code. Until this file names one, all rights are reserved by the copyright holder: the
+code may be read and forked on GitHub under GitHub's Terms of Service, but not copied,
+changed or redistributed outside of that without the holder's permission.
+
+To choose a licence, replace everything in this file with the full text of one, for
+example:
+
+  MIT                  https://opensource.org/license/mit
+  Apache-2.0           https://www.apache.org/licenses/LICENSE-2.0.txt
+  GPL-3.0-or-later     https://www.gnu.org/licenses/gpl-3.0.txt
+  MPL-2.0              https://www.mozilla.org/en-US/MPL/2.0/
+
+and set the same identifier in Cargo.toml as  license = "..."  so the packages carry it.
+
+Whatever is chosen here covers Cardify's own code only. The parts Cardify ships from
+others keep their own licences, listed in NOTICE.md:
+
+  - FFmpeg (the ffmpeg and ffprobe programs beside the app): LGPL-2.1-or-later
+  - the Inter typeface (assets/fonts): SIL Open Font License 1.1
+  - the Rust crates Cardify is built from: MIT, Apache-2.0, MPL-2.0 and others

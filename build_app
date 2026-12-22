@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: ./build_app [options]
+
+Builds Cardify's installers for this system in one step: checks the toolchain,
+builds Cardify's own LGPL ffmpeg from the pinned FFmpeg source, builds the app,
+and packages it.
+
+  macOS    Cardify.app, signed ad hoc so Apple silicon runs it, in a .dmg
+  Linux    .deb, .AppImage and a portable .tar.gz
+  Windows  use build_app.bat (NSIS setup .exe, .msi and a portable .zip)
+
+  --formats LIST   only these cargo-packager formats, comma separated
+  --no-ffmpeg      package without ffmpeg (music videos then need one installed)
+  --clean          remove earlier build output first
+  --yes            let ./cardify_oc_install install what is missing without asking
+  -h, --help       this text
+
+The packages are written to dist/packages.
+EOF
+}
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT"
+FORMATS=""
+FFMPEG=1
+CLEAN=0
+YES=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --formats) shift; FORMATS="${1:-}" ;;
+    --formats=*) FORMATS="${1#--formats=}" ;;
+    --no-ffmpeg) FFMPEG=0 ;;
+    --clean) CLEAN=1 ;;
+    --yes|-y) YES=(--yes) ;;
+    -h|--help) usage; exit 0 ;;
+    *) printf 'unknown option %s\n\n' "$1" >&2; usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+say() { printf '\n[cardify] == %s\n' "$*"; }
+version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+os="$(uname -s)"
+arch="$(uname -m)"
+case "$arch" in arm64|aarch64) arch=arm64 ;; x86_64|amd64) arch=x64 ;; esac
+
+say "checking the tools"
+if ! command -v cargo >/dev/null 2>&1 || ! cargo packager --version >/dev/null 2>&1; then
+  ./cardify_oc_install --no-ffmpeg ${YES[@]+"${YES[@]}"}
+fi
+[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+
+if [ "$CLEAN" = 1 ]; then
+  say "removing earlier output"
+  rm -rf dist/packages
+  cargo clean
+fi
+
+if [ "$FFMPEG" = 1 ]; then
+  say "ffmpeg (LGPL-2.1-or-later, built from the pinned FFmpeg source)"
+  if [ -x dist/ffmpeg/ffmpeg ] && grep -q "SHA-256: $(sed -n 's/^FFMPEG_SHA256=//p' ffmpeg/source.env)" dist/ffmpeg/BUILD.txt 2>/dev/null; then
+    echo "[cardify] dist/ffmpeg is already built from that source"
+  else
+    case "$os" in
+      Darwin) bash ffmpeg/build.sh "macos-$arch" dist/ffmpeg ;;
+      *) bash ffmpeg/build.sh "linux-$arch" dist/ffmpeg ;;
+    esac
+  fi
+else
+  rm -rf dist/ffmpeg
+  mkdir -p dist/ffmpeg
+fi
+
+say "building Cardify $version"
+cargo build --release
+mkdir -p dist/packages
+
+case "$os" in
+  Darwin)
+    say "the app"
+    cargo packager --release --formats app
+    app="dist/packages/Cardify.app"
+    say "signing it ad hoc, so Apple silicon Macs run it"
+    xattr -cr "$app"
+    find "$app/Contents/Resources/ffmpeg" -type f -perm -u+x -exec codesign --force --sign - {} \; 2>/dev/null || true
+    codesign --force --deep --sign - "$app"
+    codesign --verify --deep --strict "$app"
+    say "the disk image"
+    stage="$(mktemp -d)"
+    cp -R "$app" "$stage/"
+    ln -s /Applications "$stage/Applications"
+    cp macos/README-MAC.txt "$stage/If Cardify will not open.txt"
+    dmg="dist/packages/Cardify-$version-macos-$arch.dmg"
+    rm -f "$dmg"
+    hdiutil create -volname "Cardify" -srcfolder "$stage" -ov -format UDZO "$dmg" >/dev/null
+    rm -rf "$stage"
+    ;;
+  Linux)
+    say "the installers"
+    formats="${FORMATS:-deb,appimage}"
+    case "$formats" in
+      *appimage*)
+        machine="$(uname -m)"
+        tools="$HOME/.cache/.cargo-packager/AppImage"
+        mkdir -p "$tools"
+        for pair in \
+          "AppRun-$machine https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-$machine" \
+          "linuxdeploy-$machine.AppImage https://github.com/tauri-apps/binary-releases/releases/download/linuxdeploy/linuxdeploy-$machine.AppImage" \
+          "linuxdeploy-plugin-appimage.AppImage https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-$machine.AppImage"; do
+          file="${pair%% *}"
+          [ -s "$tools/$file" ] || curl -fsSL --retry 3 -o "$tools/$file" "${pair#* }"
+          chmod 755 "$tools/$file"
+        done
+        ;;
+    esac
+    cargo packager --release --formats "$formats"
+    say "the portable archive"
+    folder="dist/packages/Cardify-$version-linux-$arch"
+    rm -rf "$folder"
+    mkdir -p "$folder"
+    cp target/release/cardify "$folder/"
+    [ -d dist/ffmpeg ] && cp -R dist/ffmpeg "$folder/ffmpeg"
+    cp assets/icon/cardify-256.png "$folder/cardify.png"
+    cp linux/cardify.desktop linux/install.sh linux/README-LINUX.txt "$folder/"
+    chmod +x "$folder/install.sh"
+    tar -C dist/packages -czf "$folder.tar.gz" "$(basename "$folder")"
+    rm -rf "$folder"
+    ;;
+  *)
+    echo "[cardify] on Windows use build_app.bat"; exit 1 ;;
+esac
+
+say "done"
+ls -1 dist/packages

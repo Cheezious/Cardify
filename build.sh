@@ -16,7 +16,7 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 
 if bash make-app.sh 2>&1 | tee build-log.txt && [ "${PIPESTATUS[0]}" -eq 0 ]; then
-  open Cardify.app
+  open dist/packages/Cardify.app
 else
   echo
   echo "It didn't build. Send the file build-log.txt (in this folder) to Claude."

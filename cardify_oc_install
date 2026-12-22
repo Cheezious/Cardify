@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+
+usage() {
+  cat <<'EOF'
+usage: ./cardify_oc_install [options]
+
+Gets this checkout ready to run and build Cardify: Rust, the system packages the
+window and sound need, the crates, cargo-packager for the installers, and
+Cardify's own LGPL ffmpeg for music videos.
+
+  --yes          install missing system packages and Rust without asking
+  --no-ffmpeg    skip building ffmpeg (music videos then use one you installed)
+  -h, --help     this text
+
+Windows: use cardify_oc_install.bat.
+EOF
+}
+
+YES=0
+FFMPEG=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --yes|-y) YES=1 ;;
+    --no-ffmpeg) FFMPEG=0 ;;
+    -h|--help) usage; exit 0 ;;
+    *) printf 'unknown option %s\n\n' "$1" >&2; usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+say() { printf '[cardify] %s\n' "$*"; }
+ask() {
+  [ "$YES" = 1 ] && return 0
+  printf '[cardify] %s [y/N] ' "$1"
+  read -r answer
+  case "$answer" in y|Y|yes) return 0 ;; *) return 1 ;; esac
+}
+run_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
+
+say "== Rust"
+if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
+if ! command -v cargo >/dev/null 2>&1; then
+  if ask "Rust is not installed. Install it with rustup (https://rustup.rs)?"; then
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+    . "$HOME/.cargo/env"
+  else
+    say "Rust is needed: https://rustup.rs"; exit 1
+  fi
+fi
+cargo --version
+
+say "== system packages"
+case "$(uname -s)" in
+  Darwin)
+    if ! xcode-select -p >/dev/null 2>&1; then
+      say "the Xcode Command Line Tools are needed; a window opens to install them, then run this again"
+      xcode-select --install || true
+      exit 1
+    fi
+    if [ "$(uname -m)" = x86_64 ] && [ "$FFMPEG" = 1 ] && ! command -v nasm >/dev/null 2>&1; then
+      if command -v brew >/dev/null 2>&1 && ask "nasm is needed to build ffmpeg on an Intel Mac. Install it with Homebrew?"; then brew install nasm; fi
+    fi
+    ;;
+  Linux)
+    if command -v apt-get >/dev/null 2>&1; then
+      pkgs=(build-essential pkg-config curl xz-utils nasm libasound2-dev libgtk-3-dev libxkbcommon-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libwayland-dev)
+      missing=(); for p in "${pkgs[@]}"; do dpkg -s "$p" >/dev/null 2>&1 || missing+=("$p"); done
+      if [ ${#missing[@]} -gt 0 ] && ask "Install ${missing[*]} with apt?"; then run_root apt-get update && run_root apt-get install -y "${missing[@]}"; fi
+    elif command -v dnf >/dev/null 2>&1; then
+      if ask "Install the build packages with dnf?"; then run_root dnf install -y gcc gcc-c++ make pkgconf curl xz nasm alsa-lib-devel gtk3-devel libxkbcommon-devel libXcursor-devel libXrandr-devel libXi-devel mesa-libGL-devel wayland-devel; fi
+    elif command -v pacman >/dev/null 2>&1; then
+      if ask "Install the build packages with pacman?"; then run_root pacman -S --needed --noconfirm base-devel curl xz nasm alsa-lib gtk3 libxkbcommon libxcursor libxrandr libxi mesa wayland; fi
+    elif command -v zypper >/dev/null 2>&1; then
+      if ask "Install the build packages with zypper?"; then run_root zypper install -y gcc gcc-c++ make pkg-config curl xz nasm alsa-devel gtk3-devel libxkbcommon-devel libXcursor-devel libXrandr-devel libXi-devel Mesa-libGL-devel wayland-devel; fi
+    else
+      say "install a C compiler, pkg-config, nasm, and the ALSA, GTK 3 and xkbcommon development packages with your package manager"
+    fi
+    ;;
+esac
+
+say "== crates"
+cargo fetch
+
+say "== cargo-packager (builds the installers)"
+if ! cargo packager --version >/dev/null 2>&1; then
+  cargo install cargo-packager --locked
+fi
+cargo packager --version
+
+if [ "$FFMPEG" = 1 ]; then
+  say "== ffmpeg (LGPL, from ffmpeg/source.env)"
+  if [ -x dist/ffmpeg/ffmpeg ]; then
+    say "already built: dist/ffmpeg"
+  else
+    bash ffmpeg/build.sh host dist/ffmpeg
+  fi
+fi
+
+say "ready. Run Cardify with ./cardify, or build the installers with ./build_app"

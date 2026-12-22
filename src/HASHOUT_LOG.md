@@ -1,0 +1,407 @@
+# HASHOUT_LOG · Cardify
+
+The map of Cardify's code, and the place for what would otherwise be comments: why a thing is built the way it is, and code or comments that were taken out. Read this before opening a file. Code written from 0.2.0 keeps comments to near zero and records its reasons here; the comments the original author wrote in `main.rs` stay where they are.
+
+## Map
+
+```
+Cardify/
+  Cargo.toml            the crate, its dependencies, and cargo-packager's settings for the installers
+  build.rs              the Windows .exe icon and file details (winresource, Windows hosts only)
+  cardify(.bat)         run from the checkout, build, ffmpeg, app, doctor, clean
+  cardify_oc_install(.bat)  Rust, system packages, crates, cargo-packager, the LGPL ffmpeg
+  build_app(.bat)       the installers and portable builds for this system, into dist/packages
+  make-app.sh           runs build_app (kept for anyone used to it)
+  src/
+    main.rs             App: the card, songs, playlists, pages, panels, playback; the update loop
+    ui.rs               themes, palettes, glass panels, backgrounds, fonts, every icon, shared widgets
+    chrome.rs           menus (macOS system menu, drawn menus elsewhere), title bar, window buttons, resize edges, About
+    video.rs            the music video window: finding ffmpeg, probing, decoding, timing
+    visualizer.rs       the 26 visualizers: the sound tap, the FFT and bands, the OpenGL drawing
+    spotify.rs          Spotify playlist pages, sign-in and matching (the original author's)
+  assets/
+    icon/               cardify.png (1024), cardify-256.png (window), cardify.ico, Cardify.icns, light tile, the mark
+    fonts/              Inter Regular and SemiBold, OFL.txt
+    visualizers/        01 to 26 .frag, README.md
+  ffmpeg/               source.env (version, URL, SHA-256), build.sh (LGPL-only build), README.md, LGPL-2.1.txt
+  macos/                Info.plist merged into the app, README-MAC.txt for the disk image
+  linux/                cardify.desktop, install.sh, README-LINUX.txt for the portable archive
+  .github/workflows/release.yml   ffmpeg per system, every package, the FFmpeg source on the release
+```
+
+## Contents
+
+- [src/main.rs](#srcmainrs)
+- [src/ui.rs](#srcuirs)
+- [src/chrome.rs](#srcchromers)
+- [src/video.rs](#srcvideors)
+- [src/visualizer.rs](#srcvisualizerrs)
+- [ffmpeg/build.sh](#ffmpegbuildsh)
+- [build_app](#build_app)
+- [make-app.sh](#make-appsh)
+- [.github/workflows/release.yml](#githubworkflowsreleaseyml)
+
+## src/main.rs
+
+### src/main.rs · load_theme
+- refers-to: src/main.rs :: load_theme
+- kind: removed-code
+- logged: v0.2.0 · 21 December 2026
+
+The comment above it, `// a new install gets Spotify's look; once you pick a theme of your own it is left alone`, went when the default became Studio. The second half still holds: a saved `.card-player-theme` is read as it is.
+
+### src/main.rs · main · the window icon
+- refers-to: src/main.rs :: main, app_icon
+- kind: removed-code
+- logged: v0.2.0 · 21 December 2026
+
+```rust
+// an empty icon stops eframe replacing the app's Dock icon with its own
+viewport: egui::ViewportBuilder::default().with_icon(egui::IconData::default()),
+```
+
+The window now gets the real icon (assets/icon/cardify-256.png), so the Dock, the taskbar and the title bar show the same picture as the bundle; eframe's own icon never appears.
+
+### src/main.rs · connect_media_keys
+- refers-to: src/main.rs :: connect_media_keys
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+Removed: `// Windows needs a window handle for media keys, and crashes without one` with `if cfg!(windows) { return; }`. The handle now comes from the creation context (raw-window-handle, Win32 hwnd), so Windows gets media keys. On Linux souvlaki's MPRIS thread unwraps the session bus and, without one, every later metadata update panics on the main thread; so it is skipped when neither `DBUS_SESSION_BUS_ADDRESS` nor `$XDG_RUNTIME_DIR/bus` exists.
+
+### src/main.rs · the sidebar
+- refers-to: src/main.rs :: update, SidePanel "folders"
+- kind: removed-code
+- logged: v0.2.0 · 21 December 2026
+
+The `selectable_value` rows and their comments (`// your picks, the one Spotify puts at the top of its sidebar`, `// a page you're on stays reachable, even once the last song is fixed`) became `ui::nav` rows in sections. Both behaviours stay: Made For You is under Discover, and the missing-tags page stays listed while you are on it (as "All songs tagged").
+
+### src/main.rs · song_rows_inner
+- refers-to: src/main.rs :: song_rows_inner
+- kind: removed-code
+- logged: v0.2.0 · 21 December 2026
+
+```rust
+// a song without its own genre takes the album's
+let genre = ...;
+if ui.selectable_label(self.now == Some(i), format!("{}\n{}{genre}{plays}", ...)).clicked() { clicked = Some(i); }
+```
+
+The title and the second line are drawn by `ui::song_title` right after the cover; the genre still falls back to the album's. `actions` is the width kept for the buttons on the right (330 when the rows can be reordered, 220 otherwise, 48 more for a rating badge) so the title takes the rest.
+
+### src/main.rs · main_page
+- refers-to: src/main.rs :: main_page
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+The body of the central panel moved unchanged into `main_page`, so the panel can be wrapped in a glass card without re-indenting 150 lines. Its `return`s return from the method exactly as they returned from the closure.
+
+### src/main.rs · the player bar
+- refers-to: src/main.rs :: update, TopBottomPanel "player"
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+Every column puts its controls on one 56 px row (the left one from 1 px, the middle and right ones from 7 px with 44 px rows), so the cover, the title, the like button, the transport, the volume and the speed share one centre line. When the window is wide enough, both sides take the same width, so the transport and the progress bar are centred on the window, not between unequal columns. The time labels are 44 px each so the bar sits centred between them. The progress bar takes the accent colour while the bar colour is the default; a colour picked in Appearance wins. The left column is centred on the bar's height, not started from a fixed offset, so the brand mark with "Nothing playing" and a cover with its song sit on the same line. The progress slider stays enabled with nothing playing and ignores changes then, because egui's disabled fade made the rail vanish in light themes.
+
+### src/main.rs · card_read, card_write, card_migrate
+- refers-to: src/main.rs :: STORE, store_sections, store_save, card_read, card_text, card_has, card_write, card_migrate
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+Everything Cardify keeps on a card is one `cardify.txt`, each old file a section under a `## cardify: <name>` line, so the call sites kept their file names as section names and their line formats unchanged. Writes go to `cardify.tmp` and are renamed over, so pulling the card mid-write leaves the previous file. A card from 0.1.0 is folded in once when it opens: every known file and every `wrapped-<year>.txt` becomes a section, and the old files are deleted only after the new one is written. Reads fall back to an old file that is still there, so a card that could not be written keeps working.
+
+### src/main.rs · spare_store
+- refers-to: src/main.rs :: spare_store, store_sections, store_save
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+When `cardify.txt` cannot be written on the card (a locked card, a full one, or an Android music folder, which apps may read but not write), the whole file goes to `~/.cardify-cards/<the card's path>/cardify.txt` instead, and reads prefer that copy while it exists. The next successful write to the card removes it, so the card becomes the record again as soon as it can be.
+
+### src/android.rs and android/Cargo.toml
+- refers-to: src/android.rs :: rfd, souvlaki, folder_window, ask_for_music, android_main; android/Cargo.toml
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+The Android app compiles the same `src/main.rs` as a `cdylib` from its own package in `android/`, so the desktop `Cargo.toml` and its dependencies are untouched. rfd has no Android backend and souvlaki would pick its D-Bus backend on Android, so `src/android.rs` provides modules of the same names that `main.rs` uses on Android only: the file dialogs return nothing, except a folder pick, which opens an in-app list of `/storage` (the phone and its memory cards) and their folders; media controls report that there are none. `android_main` points `HOME` at the app's internal storage, so every settings file and the spare card store land there, asks for the media read permissions through JNI (READ_MEDIA_AUDIO, VIDEO and IMAGES from Android 13, READ_EXTERNAL_STORAGE before), and starts eframe with the Android app passed to winit's event loop. The window frame and resize edges are off on Android; fonts fall back to the system's Noto Sans CJK. The APK holds arm64 for phones and x86_64 so the CI emulator can run it.
+
+### .github/workflows/build.yml, ci.yml, release.yml
+- refers-to: .github/workflows/build.yml :: jobs; ci.yml; release.yml
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+One reusable workflow builds every package, so a push and a tag build the same way. `macos-latest` replaced `macos-14` after GitHub retired that machine. The Android job signs with a key from the repository secrets `ANDROID_KEYSTORE_B64` and `ANDROID_KEYSTORE_PASSWORD` when they exist, so builds install over each other; without them each run makes its own key. `android-launch` boots an API 34 x86_64 emulator with KVM, installs and opens the APK, saves a screenshot and the log, and fails when Cardify's process is gone after 30 seconds. `build_app` puts AppRun, linuxdeploy and its AppImage plugin into cargo-packager's cache with mode 755 before packaging, because appimagetool now refuses an AppRun other users cannot execute and cargo-packager downloads it with mode 764.
+
+### src/main.rs · nfc
+- refers-to: src/main.rs :: nfc, tags, open, save_tags
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+macOS writes file names in decomposed Unicode, so a Korean folder name reaches Cardify as separate jamo that no font draws as syllables, while tags are usually composed. Titles, artists, albums, file stems, folder names and the card's name are composed with NFC when read. They are only shown or compared, never used as paths; a drop into a folder copies into that folder's real path, taken from one of its songs.
+
+### src/main.rs · video_ask, video_windows, start_video
+- refers-to: src/main.rs :: View::Watch, video_place, video_full, start_video, video_ask, video_windows
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+A video lives in one of three places: the Watch page in the main window, its own window, or picture in picture (a small window kept on top); full screen is a flag on whichever holds it. The windows are egui immediate viewports drawn with the same `Player::view`, so the texture is shared and the frames are decoded once. Leaving the Watch page while a video plays moves it to picture in picture rather than playing sound with no picture anywhere. Closing a video window brings the video back into the main window; the close button on the bar stops it.
+
+### src/main.rs · vis_ask, vis_windows
+- refers-to: src/main.rs :: vis_place, vis_full, vis_ask, vis_overlay, vis_windows
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+The visualizer follows the video's model with the same places. Its paint callback runs in any viewport because eframe's glow backend shares one GL context between windows. Full screen in the main window draws only the visualizer and returns before the other panels.
+
+### src/main.rs · take_drops, drop_window
+- refers-to: src/main.rs :: take_drops, drop_window, dropped, drop_pending
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+A dropped folder opens as the card. Dropped songs with no card open open their folder; with a card open they ask: copy into the card or one of its folders, or open their folder instead. Copies run on a thread and report back through `dropped`, which refreshes the card. A dropped video goes to the same song picker as Add a music video, with the song guessed from the file name ("Artist - Song (Official Video)").
+
+### src/main.rs · set_mini
+- refers-to: src/main.rs :: mini, set_mini
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+The mini player hides the top bar, the sidebar and the page, keeps the player panel, shrinks the window to 1000 by 124 with a 640 by 124 minimum and keeps it on top. Leaving it restores 1280 by 820 and the 980 by 640 minimum.
+
+### src/main.rs · the Settings window
+- refers-to: src/main.rs :: settings_tab, update "Settings"
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+Appearance became the first of four tabs so Spotify, music videos and tags each have a findable home; the top bar's link icon opens the Spotify tab. The Theme menu left the top bar for the Appearance tab, which gave the search room. Blur is enabled only for a picture or the album art, the two backgrounds it changes.
+
+## src/ui.rs
+
+### src/ui.rs · panel and glass
+- refers-to: src/ui.rs :: panel, glass_panel, set_glass, paint_backdrop
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+egui cannot blur what is behind a panel, so the background is blurred once, when it is chosen (a 120 px copy through a Gaussian blur, stretched by the GPU), and the panels are translucent over it. The texture is cached in egui's memory under the key of its source and blur, so it is made once per picture. Glass is on only when a background is shown; the panels' own frames are transparent then. `sheen` is a 1 px highlight along a panel's top edge.
+
+### src/ui.rs · the glass rim, fonts and dialogs
+- refers-to: src/ui.rs :: panel, sheen, visuals_backdrop, world_fonts, install_fonts, dialog, brand_mark_for
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+The first glass was a dark panel at 55 percent over a dark gradient, which looked opaque, and its highlight was a band that read as a slab. Now the fill is the panel colour lightly frosted at up to 92 percent of the Glass slider, the backdrops are brighter, and the highlight is only the rim: the panel's rounded outline drawn in fourteen clipped bands that fade from bright at the top to nothing about 84 px down. Classic themes get a backdrop painted from their own panel, accent and link colours, so glass works in every theme. A light theme gets a white veil instead of black dimming, a dark rim and the light brand mark; the hero card always uses the dark mark and white text, since its gradient is always vivid. Inter has no Hangul, Kana or Han, so `world_fonts` appends the system's own fallback font for each script, one file on macOS (Arial Unicode covers all three). Every pop-up goes through `dialog`: no egui title bar (whose title used the 24 px heading font), a 16 px title, a close button, Esc, centred near the top.
+
+### src/ui.rs · backgrounds, Mono and light accents
+- refers-to: src/ui.rs :: Backdrop::Colour, solid, greyed, thumbnail, ink_on; src/main.rs :: backgrounds, upload_backgrounds
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+Uploaded pictures are copied into `~/.cardify-backgrounds`, so a picture still shows after the original is moved, and the gallery is that folder's PNG and JPEG files. Remove deletes only Cardify's copy; a picture chosen before uploads existed (a path elsewhere) is listed first and is never deleted. Thumbnails are loaded once per path and kept in `App::thumbs`. `greyed` is applied after the blur and is part of the cache key, so switching black and white makes one new texture. A solid colour is drawn as the colour with a faint lift in one corner, so the glass sheen still reads over it. A white accent would put white text on white chips, so `ink_on` picks dark text for any accent brighter than 170 luma, in the glass themes and when an accent is chosen over a classic theme.
+
+### src/ui.rs · icons
+- refers-to: src/ui.rs :: paint
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+Every icon is drawn with egui shapes on a 24 unit grid, stroke 1.7 units, so it takes the text colour of its place and scales with zoom. The first heart outline was a parametric curve that folded into a spike at the dip; it is now two arcs and two lines. The reload icon is an arc from 20 to 300 degrees with a filled arrowhead along the tangent at its end.
+
+## src/chrome.rs
+
+### src/chrome.rs · the title bar
+- refers-to: src/chrome.rs :: uses_own_frame, drag_bar, caption_buttons, resize_edges
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+Modelled on the form apps' title bar: macOS keeps its frame and puts the menus in the system menu bar; Windows and Linux open without the system frame and Cardify draws the menus and the window buttons, unless Linux's "Use the desktop's title bar" is on (read before the window is built, and switched live with ViewportCommand::Decorations). The menus are a plain row of menu buttons: `egui::menu::bar` stretches to the full width of its row and pushed the search and the window buttons off the window.
+
+### src/chrome.rs · native
+- refers-to: src/chrome.rs :: native::install, native::take
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+muda's event handler runs outside egui, so it pushes the item id into a static list and asks egui to repaint; `take` turns ids into Actions on the next frame. The menu objects are leaked on purpose: they must live as long as the app.
+
+## src/video.rs
+
+### src/video.rs · finding ffmpeg
+- refers-to: src/video.rs :: places, program, command
+- kind: removed-code
+- logged: v0.2.0 · 21 December 2026
+
+```rust
+fn ffmpeg() -> PathBuf {
+    // beside the app first, then where Homebrew puts it (apps opened from Finder can't see that)
+    let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+    let beside = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join(name)));
+    beside.into_iter()
+        .chain(["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"].map(PathBuf::from))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| name.into())
+}
+```
+
+Replaced by `places`: CARDIFY_FFMPEG_DIR, the ffmpeg folder beside the app (Windows and portable builds), Resources/ffmpeg (macOS bundle), lib/cardify/ffmpeg (the .deb, where cargo-packager puts resources), beside the app, Homebrew, /usr/bin, then PATH. The `// no black console window` note on CREATE_NO_WINDOW (0x0800_0000) still holds for every command.
+
+### src/video.rs · probe
+- refers-to: src/video.rs :: probe, probe_ffprobe, probe_ffmpeg
+- kind: removed-code
+- logged: v0.2.0 · 21 December 2026
+
+The old `length` read only the duration from ffmpeg's report (`// ffmpeg prints "Duration: 00:03:25.40" when asked about a file`). ffprobe's flat output now gives the first video stream's size, pixel aspect, rotation (side data, or the old rotate tag), frame rate, the duration and whether any sound stream exists; when ffprobe is missing, the same comes from ffmpeg's report. ffmpeg turns rotated video upright by itself, so a sideways rotation swaps the width and height.
+
+### src/video.rs · Player
+- refers-to: src/video.rs :: Player::open, Player::tick, Player::view, Player::sound_only
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+Removed comments: `// the picture and the sound are both sped up or slowed down by ffmpeg, so the voice keeps its pitch` (still true: setpts and atempo) and `// pictures follow the sound; a video without sound uses the screen's clock`. Now: frames come out at the video's own rate up to 60 and up to 1280 px on the long side, RGB. The clock is the sound's position while the sound plays, then the screen's clock from there, so the last frames play after the sound ends; a video with no sound starts no sound process at all. Frames that are late are read and dropped, never shown late. A seek or speed change reopens the processes with the first probe. `show`, which drew its own floating egui window, was split: `tick` advances the clock and the texture once a frame, and `view` draws the picture and its bar into whatever area it is given, so the same player shows in the page, a window, picture in picture or full screen. Sound only reopens at the same spot without the picture process.
+
+## src/visualizer.rs
+
+### src/visualizer.rs · the sound tap
+- refers-to: src/visualizer.rs :: Tapped, Ring
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+Each source Cardify plays is wrapped in `Tapped`, which mixes its channels to mono and copies them into a 4096 sample ring, 512 at a time so the audio thread takes the lock rarely. Seeking is passed through. When the ring has not moved since the last frame (paused, stopped), the analysis is fed silence so the visualizer settles.
+
+### src/visualizer.rs · listen
+- refers-to: src/visualizer.rs :: Visualizer::listen
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+Following the visualizers' README: a Hann window, a 2048-point FFT, 128 log-spaced bands from 30 Hz to 16 kHz taking each band's loudest bin, mapped from -62 dB to 0 dB, raised to 1.6 and scaled by 1.25, rising by 0.7 a frame and falling by dt times 9. Bass is bands 0 to 31, mids 32 to 87, treble the rest. A kick is bass above 1.3 times its running average plus 0.06, decaying by exp(-dt * 5). Energy time grows by dt * (0.5 + L * 1.6 + K * 0.6).
+
+### src/visualizer.rs · Gpu
+- refers-to: src/visualizer.rs :: Gpu::draw
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+The shaders are GLSL ES 3.0; their first line is replaced by the version egui's own shaders use on this machine (`#version 140` on desktop GL, `300 es` on GLES), which keeps the same syntax. Every visualizer draws into one of two framebuffers at most 1280 px wide and the result is copied into the page, so the three trails shaders read the previous frame as `P` and the others simply ignore it. Both buffers are cleared when the visualizer changes. egui's state is restored after: the default framebuffer (`intermediate_fbo`), its viewport, texture units 0 and 1, no program, no vertex array; egui sets blending and scissor again itself.
+
+## ffmpeg/build.sh
+
+### ffmpeg/build.sh · configure
+- refers-to: ffmpeg/build.sh :: ./configure
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+`--disable-everything` and an explicit list keep the programs about 12 MB and free of external libraries, so nothing beyond FFmpeg's own LGPL code is compiled in. The raw sound muxer is named `pcm_s16le` in configure, though `-f s16le` selects it on the command line. `--prefix` is left out so no build path ends up in BUILD.txt. AV1 is not decoded: FFmpeg's own AV1 decoder needs a hardware decoder and dav1d would be the first external library.
+
+## build_app
+
+### build_app · macOS
+- refers-to: build_app :: Darwin
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+cargo-packager's dmg step rebuilds the .app, which would drop an ad hoc signature, so build_app makes the .app with cargo-packager, signs the ffmpeg programs and then the app ad hoc (`codesign --sign -`; Apple silicon will not run unsigned code), and makes the .dmg itself with hdiutil, with an Applications link and the note on opening an unsigned app.
+
+## make-app.sh
+
+### make-app.sh · body
+- refers-to: make-app.sh
+- kind: removed-code
+- logged: v0.2.0 · 21 December 2026
+
+The script built Cardify.app by hand: `cargo build --release`, an Info.plist written inline (CFBundleIdentifier local.cardify, NSRemovableVolumesUsageDescription "Cardify reads the music on your card."), an optional icon.png turned into icon.icns with sips, and `codesign --force --sign -`. All of it now happens in build_app with cargo-packager; the bundle id is kept, the plist keys are in macos/Info.plist, and the icon is assets/icon/Cardify.icns.
+
+## .github/workflows/release.yml
+
+### release.yml · jobs
+- refers-to: .github/workflows/release.yml :: jobs
+- kind: removed-code
+- logged: v0.2.0 · 21 December 2026
+
+The macOS job ran `bash make-app.sh` (`# make-app.sh builds Cardify.app with the release binary, an Info.plist and an ad-hoc signature`) and zipped the app; the Windows job zipped cardify.exe with README-WINDOWS.txt. Both are replaced by build_app runs, a Linux job, the ffmpeg jobs and the FFmpeg source on the release. The ffmpeg for Linux is built on Ubuntu 22.04 so it runs on glibc 2.35 and later.
+
+## src/main.rs · sound output
+
+### App · _stream, handle
+- refers-to: src/main.rs :: App::new, App::play_index, App::start_video, App::reopen_sound
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+`OutputStream::try_default().expect("No audio output device found")` closed Cardify before its window appeared on any machine without a sound device (an emulator, a desktop with the output unplugged). The stream and handle are now optional; playing a song or a video tries to open the output again, and when there is still none the player bar says so.
+
+## src/android.rs
+
+### android_main · logcat, clear_java_error
+- refers-to: src/android.rs :: android_main, logcat, clear_java_error, ask_for_music, sdk_version
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+Rust prints a panic to stderr, which Android discards, and `eframe::run_native`'s error was dropped, so a stop left no trace. A panic hook and the start error go to logcat through liblog's `__android_log_write`, tag Cardify. A Java exception from `requestPermissions` or the SDK_INT lookup was left pending; with CheckJNI on (debuggable builds and emulator images) the next JNI call aborts the process, so both are now described and cleared.
+
+## .github/workflows/build.yml · android-launch
+
+### android-launch · script
+- refers-to: .github/workflows/build.yml :: android-launch
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+All three media permissions are granted before launch so no permission dialog covers the app, the log is cleared first so the saved logcat holds only this launch, and the lines naming Cardify, AndroidRuntime, FATAL, JNI DETECTED, libc and DEBUG are printed into the job log so a failed launch shows its reason without downloading the artifact.
+
+## android/Cargo.toml · cpal
+
+### dependencies · cpal oboe-shared-stdcxx
+- refers-to: android/Cargo.toml :: [dependencies] cpal
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+On the emulator Android refused to load libcardify.so: `dlopen failed: cannot locate symbol "__cxa_pure_virtual"`. Oboe is C++ and oboe-sys by default leaves its 17 C++ runtime symbols for the app to supply; the library named no C++ runtime, so nothing supplied them, on arm64 and x86_64 alike. Turning on cpal's `oboe-shared-stdcxx` (which turns on oboe's `shared-stdcxx`) makes the library need libc++_shared.so, and cargo-apk copies that file from the NDK into the APK. Checked against the NDK's API 26 system libraries plus the bundled libc++_shared.so: every symbol resolves except `copy_file_range` and `getrandom`, which Rust's std references weakly and falls back from when absent. The earlier check only listed NEEDED libraries, which is why this was missed.
+
+## .github/workflows/release.yml · reuse
+
+### passed, build, publish
+- refers-to: .github/workflows/release.yml :: jobs
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+A tag ran the whole build a second time, FFmpeg and the emulator included, although CI had just built and tested the same commit. The `passed` job now asks for the newest successful ci.yml run on the tag's commit; when there is one, `build` is skipped and `publish` downloads that run's macos, linux, windows and android artifacts with `run-id` (needs `actions: read`). Only a commit with no passed CI run is built here. Before publishing, each of .dmg, .deb, .AppImage, .tar.gz, .exe, .msi, -portable.zip and .apk must be present.
+
+## src/glass.rs · merged from the owner's 0.1.1
+
+### font, install, visuals, accent
+- refers-to: src/glass.rs, src/main.rs :: App::update, App::plain_theme, App::clear_color, ui.rs :: font_definitions
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+The owner's Liquid Glass theme puts an NSGlassEffectView behind a see-through window. In 0.2.0 it is one of the themes: when the real glass is installed Cardify skips its own backdrop and only draws its panels; anywhere else the theme uses the painted backdrop. `font` rebuilt the font list from egui's defaults, which would have dropped the Korean, Japanese and Chinese fallbacks, so it now puts San Francisco in front of `ui::font_definitions()` and takes it out again when another theme is chosen. `sheet` and `open` went: `ui::glass_panel` draws the panels. The theme's pink is set as the selection colour in `plain_theme`, which every pill and slider reads.
+
+## src/visualizer.rs · dots, stage and people's shaders
+
+### draw_dots, particles.vert, 28 to 30
+- refers-to: src/visualizer.rs :: Gpu::draw_dots, Gpu::draw, scene; assets/visualizers/particles.vert
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+The owner asked for the NCS particle sphere. A fragment shader cannot do it: the look is a sheet of dots pushed onto a sphere, bright where it folds over itself, so the dots are points placed in a vertex shader from `gl_VertexID` with no buffers, added together into the texture the next pass reads as `P`. Colour comes from how many overlap and the glow from that texture's mipmaps, which costs one `glGenerateMipmap` instead of a blur chain. Desktop OpenGL needs PROGRAM_POINT_SIZE, and compatibility contexts also POINT_SPRITE for `gl_PointCoord`; core contexts refuse the second, so the error is read and dropped. The dot size follows the drawing size and below one pixel its brightness drops instead, so a small window looks like a large one. `swell` is the bass on a damped spring in four sub-steps, stable at the 0.1 second cap on `dt`.
+
+### worked, editing
+- refers-to: src/visualizer.rs :: Gpu::draw
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+While a shader is being typed most of its states do not compile. The last one that did keeps drawing, so the preview never goes black between keystrokes. Outside the editor a broken shader shows its message on black. Only one of people's compiled programs is kept at a time.
+
+### toy
+- refers-to: src/visualizer.rs :: Visualizer::listen; src/own.rs :: shader
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+Shadertoy's sound texture is 512 by 2 with linear frequency and decibels from -100 to -30, and its shaders read it with `texelFetch`, so Cardify's 128 log bands would be wrong for them. Pasted code that has `mainImage` gets its own texture and real `i...` uniforms, not macros over R, T and the rest, because Shadertoy code often defines those names itself. `#line` keeps the compiler's line numbers equal to the pasted ones; its meaning is off by one between GLSL ES 3.0 and GLSL 1.40, so `adapt` rewrites it on desktop.
+
+## src/own.rs, src/own_ui.rs
+
+### files
+- refers-to: src/own.rs :: load, write, add_picture, free
+- kind: rationale
+- logged: v0.2.0 · 21 December 2026
+
+Each visualizer is one file in `~/.cardify-visualizers`: a `.visual` of `key=value` lines, or the shader itself. Pictures are named, not given as paths, so the folder can be moved, and a name with a slash, backslash or colon is refused so a shared file cannot point elsewhere. Values are clamped on load. Pictures are shrunk to 1920 pixels when added, so choosing one never stalls a frame later. Files over 512 KB are not read. Saving waits until the pointer is up and typing has stopped, and also happens on leaving the page and on exit.
+
+### pulse ring's radius, own_design's radius
+- refers-to: src/visualizer.rs :: Visualizer::show, round_cover
+- kind: constraint
+- logged: v0.2.0 · 21 December 2026
+
+The picture in the middle is painted by egui over the shader, so its radius repeats the shader's own formula (27, 31 and own-design.frag). Change one and the other must change with it.
