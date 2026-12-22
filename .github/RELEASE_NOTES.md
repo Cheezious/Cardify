@@ -3,12 +3,14 @@ Cardify plays the music on a music card (the kind with a microSD card in it), or
 **What's new in 0.2.0**
 
 - **A new look.** Studio (black, violet and green, with a green accent) is the default for a new install, beside Aurora, Ember, Mono (black and white) and the classic themes. Panels are liquid glass over a blurred background: the theme's gradient, the playing song's album art, one colour, or pictures you upload to Cardify's own gallery, each in colour or black and white. Settings (the gear) sets the theme, the accent colour, the background, glass, blur and dim, and has tabs for Spotify, music videos and tags.
-- **Visualizer.** 26 visualizers driven by the song that is playing, on their page, full screen, in their own window or as picture in picture.
+- **Visualizer.** 31 visualizers driven by the song that is playing, on their page, full screen, in their own window or as picture in picture. Particle sphere is the glowing sphere of dots from music channels.
+- **Your own visualizers.** Press + on the Visualizer page to make one from your logo, your picture and your colours, or to add a shader, including code pasted from Shadertoy.
 - **Music videos play properly.** Inside the app, at their own size, frame rate and orientation, in step with their sound, through Cardify's own LGPL FFmpeg, which every package now carries. Send one to its own window, picture in picture or full screen, or play just its sound.
 - **Drag and drop, mini player, one file.** Drop songs, a folder or a video onto the window. The mini player is just the player bar, on top of other windows. Everything Cardify saves on a card is in one `cardify.txt`.
 - **Every script.** Korean, Japanese, Chinese and other scripts show in their own letters.
 - **Android.** An APK for Android 8 and newer. Allow it to read your music, then Open card lists the phone's storage and memory cards. Songs, playlists, the visualizer and every theme work; music videos are desktop only for now.
 - **Real installers and menus.** A .dmg, a Windows setup and .msi, a .deb and an AppImage, plus portable builds for Windows and Linux. The menus are in the macOS menu bar, and in Cardify's own title bar on Windows and Linux.
+- **Liquid Glass**, by the original author: a theme that puts Apple's own glass behind the window on macOS 26 and later, with see-through panes floating on it. Elsewhere it falls back to Cardify's painted glass.
 - Linux no longer crashes when playing a song on a desktop without a session D-Bus. Media keys work on Windows.
 
 **Which file is for my computer?**

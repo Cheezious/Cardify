@@ -4,6 +4,9 @@ mod spotify;
 mod ui;
 mod video;
 mod visualizer;
+mod own;
+mod own_ui;
+mod glass;
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(target_os = "android")]
@@ -283,7 +286,7 @@ const GENRES: &[&str] = &[
     "Soundtrack", "Instrumental", "Experimental",
 ];
 
-const THEMES: [&str; 11] = ["Studio", "Aurora", "Ember", "Mono", "Spotify", "Dark", "Light", "Midnight", "Forest", "Rose", "Custom"];
+const THEMES: [&str; 12] = ["Studio", "Liquid Glass", "Aurora", "Ember", "Mono", "Spotify", "Dark", "Light", "Midnight", "Forest", "Rose", "Custom"];
 
 // Mac and Linux use HOME, Windows uses USERPROFILE
 fn home() -> PathBuf {
@@ -451,6 +454,7 @@ fn spotify() -> egui::Visuals {
 fn visuals(name: &str) -> egui::Visuals {
     use egui::Color32 as C;
     if name == "Spotify" { return spotify(); }
+    if name == glass::NAME { return glass::visuals(); }
     if let Some(v) = ui::themed(name) { return v; }
     let (mut v, colors) = match name {
         "Light" => return egui::Visuals::light(),
@@ -901,6 +905,14 @@ struct App {
     prefs: ui::Prefs,
     tap: visualizer::Tap,
     visual: visualizer::Visualizer,
+    owns: Vec<own::Own>,
+    own_at: Option<usize>,
+    own_edit: bool,
+    own_dirty: bool,
+    own_delete: bool,
+    own_note: String,
+    own_pics: HashMap<String, Option<(egui::TextureHandle, egui::Vec2)>>,
+    own_ground: Option<(u64, std::sync::Arc<egui::ColorImage>)>,
     show_about: bool,
     thumbs: HashMap<PathBuf, Option<egui::TextureHandle>>,
     queue: Vec<usize>,
@@ -961,7 +973,7 @@ impl App {
             // a remembered card starts as "missing", so it loads as soon as it's found
             missing: !card.as_os_str().is_empty(),
             _stream: stream, handle, sink: None, root: card, songs: vec![], covers: HashMap::new(),
-            art_picks: HashMap::new(), icons: HashMap::new(), playlist_icons: HashMap::new(), rename_text: String::new(), rename_for: String::new(), spotify_links: HashMap::new(), linked: None, spotify_text: String::new(), spotify_rx, spotify_tx, client_id, token, login_open: false, link_for: None, show_missing: false, liked: HashSet::new(), view: View::All, suggestions: vec![], suggest_sig: (0, 0, 0, 0, 0), suggest_nonce: 0, colours: load_colours(), look: load_look(), show_colours: false, settings_tab: 0, ffmpeg_at: None, video_pick: None, prefs: load_prefs(), tap: visualizer::tap(), visual: visualizer::Visualizer::new(load_prefs().visualizer), show_about: false, thumbs: HashMap::new(), search: String::new(), length: 0.0, seek_len: 0.0, last_seek: None, playlists: BTreeMap::new(), playlist_order: vec![], side_sel: None, side_rename: None, side_text: String::new(), new_name: String::new(), moves: HashMap::new(), move_text: String::new(), genres: HashMap::new(), genre_text: String::new(), album_artist: String::new(),
+            art_picks: HashMap::new(), icons: HashMap::new(), playlist_icons: HashMap::new(), rename_text: String::new(), rename_for: String::new(), spotify_links: HashMap::new(), linked: None, spotify_text: String::new(), spotify_rx, spotify_tx, client_id, token, login_open: false, link_for: None, show_missing: false, liked: HashSet::new(), view: View::All, suggestions: vec![], suggest_sig: (0, 0, 0, 0, 0), suggest_nonce: 0, colours: load_colours(), look: load_look(), show_colours: false, settings_tab: 0, ffmpeg_at: None, video_pick: None, prefs: load_prefs(), tap: visualizer::tap(), visual: visualizer::Visualizer::new(load_prefs().visualizer), owns: own::all(), own_at: own::find(&load_prefs().own_visualizer), own_edit: false, own_dirty: false, own_delete: false, own_note: String::new(), own_pics: HashMap::new(), own_ground: None, show_about: false, thumbs: HashMap::new(), search: String::new(), length: 0.0, seek_len: 0.0, last_seek: None, playlists: BTreeMap::new(), playlist_order: vec![], side_sel: None, side_rename: None, side_text: String::new(), new_name: String::new(), moves: HashMap::new(), move_text: String::new(), genres: HashMap::new(), genre_text: String::new(), album_artist: String::new(),
             theme: load_theme(), queue: vec![],
             now: None, shuffle: false, repeat: false, volume: 0.8, speed: 1.0, scan: None, scanned: false, media_hold: None, glow: None, controls_w: 0.0, right_w: 0.0, videos: HashMap::new(), clips: vec![], fixes: HashMap::new(), removing: None, untagged: None, video_tx, video_rx,
             status: "Insert your card, then open it.".into(),
@@ -982,7 +994,9 @@ impl App {
             let zone = screen.shrink(24.0);
             painter.rect_stroke(zone, 18.0, egui::Stroke::new(2.0_f32, ctx.style().visuals.selection.bg_fill));
             ui::paint(&painter, egui::Rect::from_center_size(zone.center() - egui::vec2(0.0, 34.0), egui::vec2(40.0, 40.0)), Icon::Upload, egui::Color32::WHITE);
-            let words = if self.songs.is_empty() { "Drop a music folder to open it" } else { "Drop songs to add them to this card, or a video to give a song its music video" };
+            let words = if self.view == View::Visualizer && self.own_edit { "Drop a picture: a logo with a clear background goes in the middle, any other goes behind" }
+                else if self.view == View::Visualizer { "Drop a shader (.frag, .glsl) to add your own visualizer, or songs to add them to this card" }
+                else if self.songs.is_empty() { "Drop a music folder to open it" } else { "Drop songs to add them to this card, or a video to give a song its music video" };
             painter.text(zone.center() + egui::vec2(0.0, 16.0), egui::Align2::CENTER_CENTER, words, ui::strong(17.0), egui::Color32::WHITE);
         }
         let paths: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
@@ -992,6 +1006,13 @@ impl App {
             self.open(dir.clone());
             return;
         }
+        let visuals: Vec<PathBuf> = paths.iter().filter(|p| own::accepts(p)).cloned().collect();
+        if !visuals.is_empty() {
+            self.own_add_files(&visuals);
+            self.view = View::Visualizer;
+            return;
+        }
+        if self.view == View::Visualizer && self.own_drop(&paths) { return; }
         let songs: Vec<PathBuf> = paths.iter().filter(|p| AUDIO.contains(&ext(p).as_str())).cloned().collect();
         if let Some(clip) = paths.iter().find(|p| VIDEO.contains(&ext(p).as_str())) {
             if !self.songs.is_empty() {
@@ -1858,7 +1879,7 @@ impl App {
         let empty = self.suggestions.is_empty();
         if below && empty { return None; }
         // the cards and the Play all buttons are drawn in the accent, like the rest of the app
-        let accent = accent_of(self.colours);
+        let accent = self.accent();
         if !below {
             let text = if empty {
                 "Play a few songs and this fills up."
@@ -1917,7 +1938,7 @@ impl App {
                     self.refresh_suggestions();
                 }
                 if !self.suggestions.is_empty() {
-                    if ui.add(egui::Button::new(egui::RichText::new(format!("{}  Play all", self.look.play_icon)).color(egui::Color32::BLACK)).fill(accent_of(self.colours))).clicked() {
+                    if ui.add(egui::Button::new(egui::RichText::new(format!("{}  Play all", self.look.play_icon)).color(egui::Color32::BLACK)).fill(self.accent())).clicked() {
                         self.queue = self.visible();
                         if let Some(&i) = self.queue.first() { self.play(i); }
                     }
@@ -3034,8 +3055,13 @@ impl App {
         let _ = fs::write(prefs_file(), self.prefs.to_text());
     }
 
+    fn accent(&self) -> egui::Color32 {
+        if self.theme == glass::NAME { glass::accent() } else { accent_of(self.colours) }
+    }
+
     fn plain_theme(&self, ctx: &egui::Context) {
         let mut look = if self.theme == "Custom" { custom(self.colours) } else { visuals(&self.theme) };
+        if self.theme == glass::NAME { look.selection.bg_fill = glass::accent(); }
         if let (Some([r, g, b]), true) = (self.prefs.accent, self.theme != "Custom") {
             look.selection.bg_fill = egui::Color32::from_rgb(r, g, b);
             look.selection.stroke.color = ui::ink_on(look.selection.bg_fill);
@@ -3243,6 +3269,13 @@ impl App {
 }
 
 impl eframe::App for App {
+    // see-through only when there is real glass behind the window to show
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        if self.theme == glass::NAME && glass::installed() { [0.0; 4] } else { [0.07, 0.08, 0.11, 1.0] }
+    }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.own_flush(); }
+
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         if self.sink.as_ref().is_some_and(|s| s.empty()) {
             // a number-key jump that made the song end at once ran past the real end of the file
@@ -3585,6 +3618,7 @@ impl eframe::App for App {
             }
         }
         self.track_listening();
+        if self.view != View::Visualizer { self.own_flush(); }
         self.refresh_suggestions();
         let mut actions = chrome::native_actions();
         actions.extend(chrome::shortcuts(ctx));
@@ -3593,7 +3627,14 @@ impl eframe::App for App {
         #[cfg(target_os = "android")]
         if let Some(dir) = android::folder_window(ctx) { self.open(dir); }
         chrome::about(ctx, &mut self.show_about);
-        let glassy = self.backdrop(ctx);
+        glass::font(ctx, self.theme == glass::NAME);
+        if self.theme == glass::NAME { glass::install(); }
+        let glassy = if self.theme == glass::NAME && glass::installed() {
+            ui::set_glass(ctx, Some(self.prefs.glass));
+            true
+        } else {
+            self.backdrop(ctx)
+        };
         let ground = if glassy { egui::Color32::TRANSPARENT } else { ctx.style().visuals.panel_fill };
         egui::TopBottomPanel::top("top")
             .frame(egui::Frame::none().fill(ground).inner_margin(egui::Margin { left: 18.0, right: 16.0, top: 12.0, bottom: 4.0 }))
@@ -4046,21 +4087,30 @@ impl App {
     }
 
     fn visualizer_page(&mut self, ui: &mut egui::Ui) {
-        let count = visualizer::NAMES.len();
-        let mut chosen = self.visual.current;
+        let ours = visualizer::NAMES.len();
+        let count = ours + self.owns.len();
+        let now = self.own_at.map_or(self.visual.current, |n| ours + n);
+        let mut chosen = now;
         let mut ask = None;
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Visualizer").font(ui::strong(22.0)).color(ui.visuals().strong_text_color()));
             ui.add_space(12.0);
             if ui::icon_button(ui, Icon::ChevronLeft, 32.0, false).on_hover_text("Previous visualizer").clicked() { chosen = (chosen + count - 1) % count; }
             egui::ComboBox::from_id_source("visualizer_pick").width(190.0)
-                .selected_text(format!("{:02}  {}", chosen + 1, visualizer::NAMES[chosen]))
+                .selected_text(match self.own_at.and_then(|n| self.owns.get(n)) { Some(o) => ui::short(&o.name, 24), None => format!("{:02}  {}", chosen + 1, visualizer::NAMES[chosen]) })
                 .show_ui(ui, |ui| {
+                    if !self.owns.is_empty() {
+                        ui.label(egui::RichText::new("Yours").small().color(ui.visuals().weak_text_color()));
+                        for (n, o) in self.owns.iter().enumerate() { ui.selectable_value(&mut chosen, ours + n, ui::short(&o.name, 28)); }
+                        ui.separator();
+                    }
                     for (n, name) in visualizer::NAMES.iter().enumerate() {
                         ui.selectable_value(&mut chosen, n, format!("{:02}  {name}", n + 1));
                     }
                 });
             if ui::icon_button(ui, Icon::ChevronRight, 32.0, false).on_hover_text("Next visualizer").clicked() { chosen = (chosen + 1) % count; }
+            if self.own_at.is_some() && ui::icon_button(ui, Icon::Gear, 32.0, self.own_edit).on_hover_text("Edit your visualizer").clicked() { self.own_edit = !self.own_edit; }
+            self.own_menu(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui::icon_button(ui, Icon::Expand, 32.0, false).on_hover_text("Full screen (Esc to leave)").clicked() { ask = Some(video::Ask::Full); }
                 if ui::icon_button(ui, Icon::PopOut, 32.0, self.vis_place == video::Place::Window).on_hover_text("Open in its own window").clicked() { ask = Some(video::Ask::Window); }
@@ -4072,24 +4122,44 @@ impl App {
                     Some(_) => "Paused".to_string(),
                     None => "Play a song and it moves with the music".to_string(),
                 };
-                ui.label(egui::RichText::new(words).color(ui.visuals().weak_text_color()));
+                let ink = ui.visuals().weak_text_color();
+                let line = ui.painter().layout_no_wrap(ui::short(&words, 60), egui::FontId::proportional(14.0), ink);
+                if line.size().x + 12.0 < ui.available_width() { ui.label(line); }
             });
         });
         if ui.input(|i| i.key_pressed(egui::Key::PageDown)) { chosen = (chosen + 1) % count; }
         if ui.input(|i| i.key_pressed(egui::Key::PageUp)) { chosen = (chosen + count - 1) % count; }
-        if chosen != self.visual.current {
-            self.visual.current = chosen;
-            self.prefs.visualizer = chosen;
-            self.save_prefs();
+        if chosen != now {
+            self.own_flush();
+            if chosen < ours { (self.visual.current, self.own_at, self.own_edit) = (chosen, None, false); } else { self.own_at = Some(chosen - ours); }
+            self.own_delete = false;
+            self.own_remember();
         }
         ui.add_space(8.0);
-        let (rect, hit) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click());
+        let stage = self.stage(ui.ctx());
+        let mut area = ui.available_rect_before_wrap();
+        if self.own_edit && self.own_at.is_some() {
+            let panel = if area.width() >= 560.0 {
+                let (left, right) = area.split_left_right_at_x(area.right() - 290.0);
+                area = left;
+                egui::Rect::from_min_max(right.min + egui::vec2(14.0, 0.0), right.max)
+            } else {
+                let (top, bottom) = area.split_top_bottom_at_fraction(0.42);
+                area = top;
+                egui::Rect::from_min_max(bottom.min + egui::vec2(0.0, 10.0), bottom.max)
+            };
+            let failed = self.visual.failed(&stage);
+            let mut side = ui.child_ui(panel, egui::Layout::top_down(egui::Align::Min));
+            self.own_panel(&mut side, failed);
+        }
+        let hit = ui.allocate_rect(area, egui::Sense::click());
+        let rect = area;
         ui.painter().rect_filled(rect, 14.0, egui::Color32::BLACK);
         if self.vis_place == video::Place::Inline {
             let tap = self.tap.clone();
-            self.visual.show(ui, rect.shrink(1.0), &tap);
+            self.visual.show(ui, rect.shrink(1.0), &tap, &stage);
             if hit.double_clicked() { ask = Some(video::Ask::Full); }
-            if let Some(problem) = self.visual.failed() {
+            if let Some(problem) = self.visual.failed(&stage).filter(|_| !self.own_edit) {
                 ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, format!("This visualizer couldn't start: {problem}"), egui::FontId::proportional(14.0), egui::Color32::WHITE);
             }
         } else {
@@ -4098,6 +4168,11 @@ impl App {
             if ui.put(back, egui::Button::new("Bring it back here").rounding(18.0)).clicked() { ask = Some(video::Ask::Inline); }
         }
         if let Some(ask) = ask { self.vis_ask(ui.ctx(), ask); }
+    }
+
+    fn now_cover(&mut self, ctx: &egui::Context) -> Option<egui::TextureId> {
+        let art = self.songs.get(self.now?)?.art;
+        self.texture(ctx, art).map(|t| t.id())
     }
 
     fn vis_ask(&mut self, ctx: &egui::Context, ask: video::Ask) {
@@ -4138,10 +4213,11 @@ impl App {
             if !self.vis_full { return false; }
             let mut ask = None;
             let tap = self.tap.clone();
+            let stage = self.stage(ctx);
             egui::CentralPanel::default().frame(egui::Frame::none().fill(egui::Color32::BLACK)).show(ctx, |ui| {
                 let rect = ui.max_rect();
                 let hit = ui.allocate_rect(rect, egui::Sense::click());
-                self.visual.show(ui, rect, &tap);
+                self.visual.show(ui, rect, &tap, &stage);
                 if hit.double_clicked() { ask = Some(video::Ask::Full); }
                 ask = ask.or(Self::vis_overlay(ui, rect, place, true));
             });
@@ -4155,13 +4231,14 @@ impl App {
         let size = if place == video::Place::Pip { [400.0, 225.0] } else { [960.0, 540.0] };
         let mut builder = egui::ViewportBuilder::default().with_title("Cardify visualizer").with_inner_size(size).with_min_inner_size([240.0, 135.0]);
         if place == video::Place::Pip { builder = builder.with_always_on_top(); }
+        let stage = self.stage(ctx);
         let visual = &mut self.visual;
         let ask = ctx.show_viewport_immediate(id, builder, |vctx, _| {
             let mut ask = None;
             egui::CentralPanel::default().frame(egui::Frame::none().fill(egui::Color32::BLACK)).show(vctx, |ui| {
                 let rect = ui.max_rect();
                 let hit = ui.allocate_rect(rect, egui::Sense::click());
-                visual.show(ui, rect, &tap);
+                visual.show(ui, rect, &tap, &stage);
                 if hit.double_clicked() { ask = Some(video::Ask::Full); }
                 ask = ask.or(Self::vis_overlay(ui, rect, place, full));
             });
@@ -4570,7 +4647,8 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_icon(app_icon()).with_app_id("cardify").with_title("Cardify")
             .with_inner_size([1280.0, 820.0]).with_min_inner_size([980.0, 640.0])
-            .with_decorations(!chrome::uses_own_frame(load_prefs().desktop_frame)),
+            .with_decorations(!chrome::uses_own_frame(load_prefs().desktop_frame))
+            .with_transparent(cfg!(target_os = "macos")),
         ..Default::default()
     };
     eframe::run_native("Cardify", options, Box::new(|cc| {

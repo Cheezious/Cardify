@@ -45,8 +45,24 @@ The Android app is the same program compiled for Android from [`android/Cargo.to
 ## Cardify's own artwork and shaders
 
 - The app icon and mark in [`assets/icon`](assets/icon) were made for Cardify and are covered by Cardify's own licence.
-- The 26 visualizers in [`assets/visualizers`](assets/visualizers) were written for Cardify, not copied from Shadertoy or any other library (see their [`README.md`](assets/visualizers/README.md)), and are covered by Cardify's own licence.
+- The 31 visualizers in [`assets/visualizers`](assets/visualizers) were written for Cardify, not copied from Shadertoy or any other library (see their [`README.md`](assets/visualizers/README.md)), and are covered by Cardify's own licence. Three of them follow the MIT projects listed below. Particle sphere was made from scratch after the look of <https://github.com/Roonil/NCS_Spectrum_GLava>, which has no licence; none of its code was read or used.
 - The vector icons in the interface are drawn in code in [`src/ui.rs`](src/ui.rs); no icon library or icon font is used.
+
+### Visualizers that follow MIT projects
+
+| Visualizer | Follows | Copyright |
+| --- | --- | --- |
+| Flow sphere (and the bass spring all the spheres share) | NCS4JS, <https://github.com/androidprod/NCS4JS> | Copyright (c) 2026 ドロイドプロット |
+| Neon sphere | GLSLAudioVisualizer, <https://github.com/ZiZIGY/GLSLAudioVisualizer> | Copyright (c) 2026 Alexander |
+| Spectrum trails | yue, <https://github.com/SnowballSH/yue> | Copyright 2026 Yinuo Huang |
+
+Their code was not copied file for file; their methods and settings were adapted to Cardify's shaders. Each is under the MIT licence:
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## Trademarks
 

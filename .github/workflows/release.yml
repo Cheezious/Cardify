@@ -3,12 +3,14 @@ name: Release
 # Publishes the packages the CI run already built and tested for this commit,
 # with the FFmpeg source beside them; only when no CI run passed for the commit
 # does it build them here through build.yml. Either push a tag (git push origin v0.2.0),
-# or run this from the Actions tab and give it the tag to publish: the release
-# makes the tag at the commit it was built from. A tag with a hyphen, such as
-# v0.2.0-rc.1, is published as a pre-release for testing.
+# or run this from the Actions tab and give it the tag to publish, or push the
+# release branch, which publishes the version in Cargo.toml. The release makes the
+# tag at the commit it was built from. A tag with a hyphen, such as v0.2.0-rc.1,
+# is published as a pre-release for testing.
 on:
   push:
     tags: ["v*"]
+    branches: [release]
   workflow_dispatch:
     inputs:
       tag:
@@ -80,12 +82,19 @@ jobs:
           echo "$FFMPEG_SHA256  dist/ffmpeg-$FFMPEG_VERSION.tar.xz" | sha256sum -c -
           cp ffmpeg/LGPL-2.1.txt dist/FFmpeg-LGPL-2.1.txt
           (cd dist && sha256sum * > SHA256SUMS.txt)
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.TAG }}
-          target_commitish: ${{ github.sha }}
-          prerelease: ${{ contains(env.TAG, '-') }}
-          name: Cardify ${{ env.TAG }}
-          body_path: .github/RELEASE_NOTES.md
-          files: dist/*
-          fail_on_unmatched_files: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9] ]]; then
+            version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+            TAG="v$version"
+          fi
+          pre=""; case "$TAG" in *-*) pre="--prerelease" ;; esac
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* -R "$GITHUB_REPOSITORY" --clobber
+          elif git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --verify-tag $pre --title "Cardify $TAG" --notes-file .github/RELEASE_NOTES.md
+          else
+            gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" $pre --title "Cardify $TAG" --notes-file .github/RELEASE_NOTES.md
+          fi

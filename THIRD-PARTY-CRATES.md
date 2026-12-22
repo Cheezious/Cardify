@@ -2,7 +2,7 @@
 
 Every crate Cardify is built from on any of its systems, with the licence its author declares. Generated from `cargo metadata` for Cardify 0.2.0; regenerate it when `Cargo.lock` changes. Where a crate offers a choice (for example `MIT OR Apache-2.0`), Cardify uses it under the first.
 
-525 crates.
+526 crates.
 
 | Crate | Version | Licence | Source |
 | --- | --- | --- | --- |
@@ -65,6 +65,7 @@ Every crate Cardify is built from on any of its systems, with the licence its au
 | block-sys | 0.2.1 | MIT | https://github.com/madsmtm/objc2 |
 | block2 | 0.2.0-alpha.6 | MIT | https://github.com/madsmtm/objc2 |
 | block2 | 0.3.0 | MIT | https://github.com/madsmtm/objc2 |
+| block2 | 0.6.2 | MIT | https://github.com/madsmtm/objc2 |
 | blocking | 1.7.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/blocking |
 | bumpalo | 3.20.4 | MIT OR Apache-2.0 | https://github.com/fitzgen/bumpalo |
 | bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT | https://github.com/Lokathor/bytemuck |

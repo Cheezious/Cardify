@@ -1,6 +1,6 @@
 # Cardify visualizers
 
-26 audio-reactive visualizers written as GLSL ES 3.0 fragment shaders for Cardify. They were written from scratch for this project, not copied from Shadertoy or any other library, so you can license them however you like.
+31 audio-reactive visualizers written as GLSL ES 3.0 shaders for Cardify, and `own-design.frag`, the eight styles behind "Make your own". The first 26 came with a player, described below; 27 to 31 were added in the app. They were written from scratch for this project, not copied from Shadertoy or any other library, so you can license them however you like.
 
 ## What's in here
 
@@ -8,7 +8,7 @@
 - `shaders/NN-name.frag`: one complete, standalone shader per visualizer. Each file already includes the shared helpers.
 - `shaders/_common.glsl`: the shared section (helpers and inputs) that every shader starts with, for reference.
 
-## The 26
+## The 31
 
 | # | Name | File | Trails |
 |---|------|------|--------|
@@ -38,6 +38,13 @@
 | 24 | Sound bubble | `shaders/24-sound-bubble.frag` | no |
 | 25 | Flow field | `shaders/25-flow-field.frag` | yes |
 | 26 | Crystal | `shaders/26-crystal.frag` | no |
+| 27 | Pulse ring | `27-pulse-ring.frag` | no |
+| 28 | Particle sphere | `28-particle-sphere.frag`, dots | no |
+| 29 | Flow sphere | `29-flow-sphere.frag`, dots | no |
+| 30 | Neon sphere | `30-neon-sphere.frag`, dots | no |
+| 31 | Spectrum trails | `31-spectrum-trails.frag` | no |
+
+Pulse ring and Spectrum trails leave a round space in the middle, where Cardify draws the album art. The ones marked dots draw in two passes: `particles.vert` draws a square of points with additive blending (400, 322 and 220 a side) into the texture the next pass reads as `P`, Cardify builds its mipmaps, and the `.frag` colours it by how many dots overlap and takes its glow from the smaller mipmaps. The dots have two inputs of their own: `W`, the bass on a spring, and `F`, a clock that runs faster with it.
 
 ## Running a shader
 

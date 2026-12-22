@@ -1,6 +1,6 @@
 # CLAUDE.md · Cardify
 
-Cardify is one Rust program: an egui (eframe 0.27, OpenGL) music player for a memory card full of songs, with music videos through a bundled LGPL FFmpeg and 26 GLSL visualizers.
+Cardify is one Rust program: an egui (eframe 0.27, OpenGL) music player for a memory card full of songs, with music videos through a bundled LGPL FFmpeg and 31 GLSL visualizers, plus the ones people add (`src/own.rs`, `src/own_ui.rs`).
 
 Read first: `src/HASHOUT_LOG.md` (the code map and the reasons behind it), then the file you are changing. For anything broad, load the project skill `.claude/skills/cardify-dev`.
 

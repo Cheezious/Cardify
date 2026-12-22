@@ -25,6 +25,17 @@ pub const VIOLET: Color32 = Color32::from_rgb(164, 77, 255);
 pub const ORANGE: Color32 = Color32::from_rgb(255, 110, 64);
 
 pub fn install_fonts(ctx: &egui::Context) {
+    ctx.set_fonts(font_definitions());
+    let mut style = (*ctx.style()).clone();
+    style.text_styles.insert(egui::TextStyle::Heading, strong(24.0));
+    style.text_styles.insert(egui::TextStyle::Body, FontId::proportional(14.0));
+    style.text_styles.insert(egui::TextStyle::Button, FontId::proportional(14.0));
+    style.text_styles.insert(egui::TextStyle::Small, FontId::proportional(11.5));
+    style.spacing.scroll = egui::style::ScrollStyle::floating();
+    ctx.set_style(style);
+}
+
+pub fn font_definitions() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert("inter".into(), egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-Regular.ttf")));
     fonts.font_data.insert("inter-semibold".into(), egui::FontData::from_static(include_bytes!("../assets/fonts/Inter-SemiBold.ttf")));
@@ -45,14 +56,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     let mut semibold = vec!["inter-semibold".to_string()];
     semibold.extend(fallback);
     fonts.families.insert(FontFamily::Name("semibold".into()), semibold);
-    ctx.set_fonts(fonts);
-    let mut style = (*ctx.style()).clone();
-    style.text_styles.insert(egui::TextStyle::Heading, strong(24.0));
-    style.text_styles.insert(egui::TextStyle::Body, FontId::proportional(14.0));
-    style.text_styles.insert(egui::TextStyle::Button, FontId::proportional(14.0));
-    style.text_styles.insert(egui::TextStyle::Small, FontId::proportional(11.5));
-    style.spacing.scroll = egui::style::ScrollStyle::floating();
-    ctx.set_style(style);
+    fonts
 }
 
 fn world_fonts() -> Vec<std::path::PathBuf> {
@@ -213,13 +217,13 @@ pub enum Backdrop { Theme, Plain, Cover, Picture(std::path::PathBuf), Colour([u8
 
 #[derive(Clone, PartialEq)]
 pub struct Prefs {
-    pub backdrop: Backdrop, pub glass: f32, pub carousel: bool, pub visualizer: usize,
+    pub backdrop: Backdrop, pub glass: f32, pub carousel: bool, pub visualizer: usize, pub own_visualizer: String,
     pub accent: Option<[u8; 3]>, pub blur: f32, pub dim: f32, pub desktop_frame: bool, pub grey: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { backdrop: Backdrop::Theme, glass: 0.55, carousel: true, visualizer: 4, accent: None, blur: 7.0, dim: 0.22, desktop_frame: false, grey: false }
+        Prefs { backdrop: Backdrop::Theme, glass: 0.55, carousel: true, visualizer: crate::visualizer::PARTICLE_SPHERE, own_visualizer: String::new(), accent: None, blur: 7.0, dim: 0.22, desktop_frame: false, grey: false }
     }
 }
 
@@ -240,7 +244,8 @@ impl Prefs {
                 ("monochrome", v) => prefs.grey = v == "yes",
                 ("glass", v) => prefs.glass = v.parse::<f32>().unwrap_or(0.55).clamp(0.15, 0.95),
                 ("albums", v) => prefs.carousel = v == "carousel",
-                ("visualizer", v) => prefs.visualizer = v.parse::<usize>().map_or(4, |n| n.saturating_sub(1)),
+                ("visualizer", v) => prefs.visualizer = v.parse::<usize>().map_or(crate::visualizer::PARTICLE_SPHERE, |n| n.saturating_sub(1)),
+                ("own-visualizer", v) => prefs.own_visualizer = v.to_string(),
                 ("accent", v) => {
                     let n: Vec<u8> = v.split_whitespace().filter_map(|x| x.parse().ok()).collect();
                     prefs.accent = (n.len() == 3).then(|| [n[0], n[1], n[2]]);
@@ -263,8 +268,8 @@ impl Prefs {
             Backdrop::Colour([r, g, b]) => format!("colour={r} {g} {b}\n"),
         };
         let accent = self.accent.map_or(String::new(), |[r, g, b]| format!("accent={r} {g} {b}\n"));
-        format!("{backdrop}{accent}glass={}\nblur={}\ndim={}\nalbums={}\nvisualizer={}\ntitlebar={}\nmonochrome={}\n", self.glass, self.blur, self.dim,
-            if self.carousel { "carousel" } else { "row" }, self.visualizer + 1, if self.desktop_frame { "desktop" } else { "own" },
+        format!("{backdrop}{accent}glass={}\nblur={}\ndim={}\nalbums={}\nvisualizer={}\nown-visualizer={}\ntitlebar={}\nmonochrome={}\n", self.glass, self.blur, self.dim,
+            if self.carousel { "carousel" } else { "row" }, self.visualizer + 1, self.own_visualizer, if self.desktop_frame { "desktop" } else { "own" },
             if self.grey { "yes" } else { "no" })
     }
 }
@@ -331,6 +336,11 @@ pub fn greyed(mut picture: egui::ColorImage) -> egui::ColorImage {
         *p = Color32::from_rgba_premultiplied(l, l, l, p.a());
     }
     picture
+}
+
+pub fn short(text: &str, most: usize) -> String {
+    if text.chars().count() <= most { return text.to_string(); }
+    format!("{}...", text.chars().take(most).collect::<String>().trim_end())
 }
 
 pub fn thumbnail(path: &std::path::Path) -> Option<egui::ColorImage> {
