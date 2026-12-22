@@ -1,0 +1,18 @@
+name: CI
+
+# Builds every package on every push and pull request, or from the Actions tab
+# (Run workflow). The packages are on the run's page under Artifacts.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    secrets: inherit

@@ -1,77 +1,91 @@
 name: Release
 
-# Builds the app for macOS (Apple silicon) and Windows, then publishes both
-# zips on a release for the tag. Either push a tag (git push origin v0.1.1),
+# Publishes the packages the CI run already built and tested for this commit,
+# with the FFmpeg source beside them; only when no CI run passed for the commit
+# does it build them here through build.yml. Either push a tag (git push origin v0.2.0),
 # or run this from the Actions tab and give it the tag to publish: the release
-# makes the tag at the commit it was built from.
+# makes the tag at the commit it was built from. A tag with a hyphen, such as
+# v0.2.0-rc.1, is published as a pre-release for testing.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: The tag to publish, e.g. v0.1.1 (made at this commit if it isn't there yet)
+        description: The tag to publish, e.g. v0.2.0, or v0.2.0-rc.1 for a test pre-release (made at this commit if it isn't there yet)
         required: true
 
 permissions:
   contents: write
+  actions: read
 
 env:
   TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
 jobs:
-  macos:
-    name: macOS (Apple silicon)
-    runs-on: macos-14
+  passed:
+    name: Find the CI run that passed for this commit
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.find.outputs.run }}
     steps:
-      - uses: actions/checkout@v4
-      # make-app.sh builds Cardify.app with the release binary, an Info.plist and an ad-hoc signature
-      - run: bash make-app.sh
-      - name: Zip the app
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION="${TAG#v}"
-          ditto -c -k --sequesterRsrc --keepParent Cardify.app "Cardify-$VERSION-macos-arm64.zip"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos
-          path: Cardify-*-macos-arm64.zip
+          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId -q '.[0].databaseId')
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          if [ -n "$run" ]; then echo "Publishing the packages CI built and tested in run $run"; else echo "No passed CI run for $GITHUB_SHA, building here"; fi
 
-  windows:
-    name: Windows (x64)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release
-      - name: Zip the exe
-        shell: pwsh
-        run: |
-          $version = $env:TAG -replace '^v', ''
-          $folder = "Cardify-$version-windows-x64"
-          New-Item -ItemType Directory -Path $folder | Out-Null
-          Copy-Item target/release/cardify.exe $folder
-          Copy-Item README-WINDOWS.txt $folder -ErrorAction SilentlyContinue
-          Compress-Archive -Path $folder -DestinationPath "$folder.zip"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: Cardify-*-windows-x64.zip
+  build:
+    needs: passed
+    if: needs.passed.outputs.run == ''
+    uses: ./.github/workflows/build.yml
+    secrets: inherit
 
   publish:
     name: Publish the release
-    needs: [macos, windows]
+    needs: [passed, build]
+    if: always() && needs.passed.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - if: needs.passed.outputs.run != ''
+        uses: actions/download-artifact@v4
         with:
+          pattern: "{macos,linux,windows,android}"
           path: dist
           merge-multiple: true
+          run-id: ${{ needs.passed.outputs.run }}
+          github-token: ${{ github.token }}
+      - if: needs.passed.outputs.run == ''
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "{macos,linux,windows,android}"
+          path: dist
+          merge-multiple: true
+      - name: Check every package is here
+        run: |
+          ls -la dist
+          missing=0
+          for want in '*.dmg' '*.deb' '*.AppImage' '*.tar.gz' '*.exe' '*.msi' '*-portable.zip' '*.apk'; do
+            ls dist/$want >/dev/null 2>&1 || { echo "Missing $want"; missing=1; }
+          done
+          exit $missing
+      # the LGPL asks that the source of the shipped ffmpeg be offered beside it: the exact tarball, checked
+      - name: Attach the FFmpeg source and licence
+        run: |
+          . ffmpeg/source.env
+          curl -fsSL --retry 3 -o "dist/ffmpeg-$FFMPEG_VERSION.tar.xz" "$FFMPEG_URL"
+          echo "$FFMPEG_SHA256  dist/ffmpeg-$FFMPEG_VERSION.tar.xz" | sha256sum -c -
+          cp ffmpeg/LGPL-2.1.txt dist/FFmpeg-LGPL-2.1.txt
+          (cd dist && sha256sum * > SHA256SUMS.txt)
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ contains(env.TAG, '-') }}
           name: Cardify ${{ env.TAG }}
           body_path: .github/RELEASE_NOTES.md
-          files: dist/*.zip
+          files: dist/*
           fail_on_unmatched_files: true
