@@ -80,12 +80,15 @@ jobs:
           echo "$FFMPEG_SHA256  dist/ffmpeg-$FFMPEG_VERSION.tar.xz" | sha256sum -c -
           cp ffmpeg/LGPL-2.1.txt dist/FFmpeg-LGPL-2.1.txt
           (cd dist && sha256sum * > SHA256SUMS.txt)
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.TAG }}
-          target_commitish: ${{ github.sha }}
-          prerelease: ${{ contains(env.TAG, '-') }}
-          name: Cardify ${{ env.TAG }}
-          body_path: .github/RELEASE_NOTES.md
-          files: dist/*
-          fail_on_unmatched_files: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=""; case "$TAG" in *-*) pre="--prerelease" ;; esac
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* -R "$GITHUB_REPOSITORY" --clobber
+          elif git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --verify-tag $pre --title "Cardify $TAG" --notes-file .github/RELEASE_NOTES.md
+          else
+            gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" $pre --title "Cardify $TAG" --notes-file .github/RELEASE_NOTES.md
+          fi
