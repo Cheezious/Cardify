@@ -31,7 +31,8 @@ pub fn visuals() -> egui::Visuals {
     v.window_stroke = egui::Stroke::new(1.0_f32, white(36));
     v.window_rounding = egui::Rounding::same(14.0);
     v.menu_rounding = egui::Rounding::same(12.0);
-    v.extreme_bg_color = white(18);
+    v.extreme_bg_color = C::from_black_alpha(84);
+    v.hyperlink_color = C::from_rgb(255, 118, 138);
     v.faint_bg_color = white(8);
     v.selection.bg_fill = white(30);
     v.selection.stroke = egui::Stroke::new(1.0_f32, C::from_rgb(255, 80, 105));
