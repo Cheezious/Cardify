@@ -405,3 +405,12 @@ Each visualizer is one file in `~/.cardify-visualizers`: a `.visual` of `key=val
 - logged: v0.2.0 · 21 December 2026
 
 The picture in the middle is painted by egui over the shader, so its radius repeats the shader's own formula (27, 31 and own-design.frag). Change one and the other must change with it.
+
+## src/main.rs, podcast label
+
+### toggle_podcast, badge, the song row's menu
+- refers-to: src/main.rs :: toggle_podcast, badge
+- kind: rationale
+- logged: v0.2.1 · 21 December 2026
+
+Podcast is the letter P added to a song's label instead of a label of its own, so a card keeps `labels.txt` as it was and a song can be both, EP for an explicit episode. `toggle_podcast` takes the P out and puts it back without touching the rating letters, and the menu entry sits under the video items because that is where an episode is set apart from a song. The tile takes its colour from `selection.bg_fill`, so a podcast badge follows the theme like the rest of the interface, and its letter is black or white by how light that colour is.

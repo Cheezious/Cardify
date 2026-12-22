@@ -269,8 +269,11 @@ fn badge(ui: &mut egui::Ui, label: &str) {
         ui.spacing_mut().item_spacing.x = 0.0;
         for c in label.chars() {
             let c = c.to_string();
-            let text = if c == "M" { egui::Color32::BLACK } else { egui::Color32::WHITE };
-            ui.label(egui::RichText::new(format!(" {c} ")).strong().color(text).background_color(label_colour(&c)));
+            let podcast = c == "P";
+            let back = if podcast { ui.visuals().selection.bg_fill } else { label_colour(&c) };
+            let text = if c == "M" || (podcast && back.r() > 128) { egui::Color32::BLACK } else { egui::Color32::WHITE };
+            let tile = ui.label(egui::RichText::new(format!(" {c} ")).strong().color(text).background_color(back));
+            if podcast { tile.on_hover_text("Podcast"); }
         }
     });
 }
@@ -2315,6 +2318,19 @@ impl App {
         }
     }
 
+    // a song's rating stays as it is; podcast is a letter of its own, so it goes beside it
+    fn toggle_podcast(&mut self, key: &str) {
+        let label = self.labels.get(key).cloned().unwrap_or_default();
+        let letters: String = label.chars().filter(|c| *c != 'P').collect();
+        let podcast = !label.contains('P');
+        let next = if podcast { format!("{letters}P") } else { letters };
+        if next.is_empty() { self.labels.remove(key); } else { self.labels.insert(key.to_string(), next); }
+        let lines: String = self.labels.iter().map(|(k, l)| format!("{l}\t{k}\n")).collect();
+        if card_write(&self.root, "labels.txt", lines).is_err() {
+            self.status = "Couldn't save the label. Is the card locked?".into();
+        }
+    }
+
     // the keyboard's rewind, play/pause and fast forward keys arrive through macOS
     fn connect_media_keys(&mut self, ctx: egui::Context, hwnd: Option<*mut std::ffi::c_void>) {
         if cfg!(windows) && hwnd.is_none() { return; }
@@ -3189,6 +3205,12 @@ impl App {
                             if ui.button("Remove music video").clicked() { video_action = Some((i, VideoAction::Remove)); ui.close_menu(); }
                         } else if ui.button("Add music video...").clicked() {
                             video_action = Some((i, VideoAction::Import));
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        let podcast = self.labels.get(&song_key).is_some_and(|l| l.contains('P'));
+                        if ui.add(egui::SelectableLabel::new(podcast, "Podcast")).on_hover_text("Mark this as a podcast, for an episode rather than a song").clicked() {
+                            self.toggle_podcast(&song_key);
                             ui.close_menu();
                         }
                     });
