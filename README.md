@@ -12,7 +12,7 @@
   <img alt="Rust and egui" src="https://img.shields.io/badge/Rust-egui-b7410e?style=flat-square&logo=rust&logoColor=white">
   <img alt="macOS, Windows, Linux, Android" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20Android-native-2f7bf5?style=flat-square">
   <img alt="FFmpeg: LGPL-2.1-or-later" src="https://img.shields.io/badge/FFmpeg-LGPL--2.1--or--later-3a3a3a?style=flat-square">
-  <img alt="Status: 0.2.0" src="https://img.shields.io/badge/status-0.2.0-2ea043?style=flat-square">
+  <img alt="Status: 0.2.1" src="https://img.shields.io/badge/status-0.2.0-2ea043?style=flat-square">
 </p>
 
 <p align="center">
