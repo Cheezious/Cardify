@@ -414,3 +414,34 @@ The picture in the middle is painted by egui over the shader, so its radius repe
 - logged: v0.2.1 · 21 December 2026
 
 Podcast is the letter P added to a song's label instead of a label of its own, so a card keeps `labels.txt` as it was and a song can be both, EP for an explicit episode. `toggle_podcast` takes the P out and puts it back without touching the rating letters, and the menu entry sits under the video items because that is where an episode is set apart from a song. The tile takes its colour from `selection.bg_fill`, so a podcast badge follows the theme like the rest of the interface, and its letter is black or white by how light that colour is.
+
+## src/main.rs, the podcasts page
+
+### View::Podcasts, is_podcast, podcasts_header, the sidebar row
+- refers-to: src/main.rs :: View::Podcasts, is_podcast, podcasts_header; src/ui.rs :: podcast_logo, nav_logo, PODCAST; src/chrome.rs :: Page::Podcasts
+- kind: rationale
+- logged: v0.2.1 · 22 December 2026
+
+The P in a label was the only way to reach an episode: nothing listed them, so a card with a podcast on it looked like a card with a stray song. The page is a `View` like the others rather than a filter over Home, so the episodes have a place of their own and Cmd or Ctrl+9 and View > Podcasts reach it, the way every other page is reached. `is_podcast` reads `labels.txt` with the P, and `visible` asks it for this page only, so no other page pays for the lookups.
+
+Its row in the sidebar carries a logo, not a line icon: `ui::paint` draws every icon in the text colour of its place, which would make a podcast mark the same grey as Albums, and the feature is one people recognise by its mark. `podcast_logo` draws the tile in `PODCAST` and its mark in white on the same 24 unit idea as the icons but with fixed colours, so it is drawn by `ui.rs` like the rest and by no icon crate. `nav_row` is the old `nav` body with the drawing handed in, so the logo row and the icon rows cannot drift apart.
+
+## src/main.rs and src/ui.rs, the arrows in a song's menu
+
+### fold_row, fold_body, genre_body, move_body, cover_body, ui::menu_row
+- refers-to: src/main.rs :: fold_row, fold_body, genre_body, move_body, cover_body; src/ui.rs :: menu_row
+- kind: removed-code
+- logged: v0.2.1 · 22 December 2026
+
+```rust
+ui.menu_button("Genre", |ui| { ... });
+ui.menu_button("Move to another album", |ui| { ... });
+ui.menu_button("Cover", |ui| { ... });
+```
+
+egui 0.27 opens a submenu the moment the pointer is over its row (`MenuState::submenu_button_interaction`, `!open && button.hovered()`), with no setting to ask for a click instead. In the ••• menu that made the rows below unreachable: on the way down to the video items and Podcast, the pointer crossed Cover, whose submenu is up to eight rows of album art, and it opened over the rest of the menu. Moving the pointer away closed it again, so the only way past was a wide detour.
+
+So the three are no longer submenus. `ui::menu_row` draws the row the menu items are drawn beside, with the label and an arrow from `ui::paint`, and `fold_row` gives it the `CollapsingState` egui already keeps in memory for a collapsing section: the part opens under the row when the row is clicked, in the same menu, and closes when it is clicked again. Nothing opens on hover, so the pointer can travel the whole menu. `fold_body` indents that part by 12, where egui's own 20 left the list too narrow for the album names, and the arrow turns from `ChevronRight` to `ChevronDown`.
+
+The three lists keep what they had: the album field, the album names and the pictures are the same code, moved from a submenu closure into a body. The click that picks one still closes the whole menu, so the choice lands as it did before, and the test `an_arrow_opens_on_a_click_and_never_on_the_pointer_passing_over_it` holds the hover rule in place headlessly, with egui's own context and no window.
+

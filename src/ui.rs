@@ -23,6 +23,7 @@ pub fn ink_on(c: Color32) -> Color32 {
 pub const BLUE: Color32 = Color32::from_rgb(76, 92, 255);
 pub const VIOLET: Color32 = Color32::from_rgb(164, 77, 255);
 pub const ORANGE: Color32 = Color32::from_rgb(255, 110, 64);
+pub const PODCAST: Color32 = Color32::from_rgb(150, 44, 208);
 
 pub fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(font_definitions());
@@ -534,6 +535,27 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
     painter.extend(shapes);
 }
 
+pub fn podcast_logo(painter: &egui::Painter, rect: Rect) {
+    let size = rect.width().min(rect.height());
+    let tile = Rect::from_center_size(rect.center(), Vec2::splat(size));
+    let at = |x: f32, y: f32| Pos2::new(tile.left() + size * x, tile.top() + size * y);
+    painter.rect_filled(tile, egui::Rounding::same(size * 0.24), PODCAST);
+    let centre = at(0.5, 0.42);
+    for radius in [0.215_f32, 0.325] {
+        let arc: Vec<Pos2> = (0..=22).map(|k| {
+            let a = (-146.0 + 292.0 * k as f32 / 22.0).to_radians();
+            Pos2::new(centre.x + size * radius * a.sin(), centre.y - size * radius * a.cos())
+        }).collect();
+        painter.add(Shape::line(arc, Stroke::new((size * 0.043).max(1.0), Color32::WHITE)));
+    }
+    painter.circle_filled(at(0.5, 0.335), size * 0.072, Color32::WHITE);
+    let shoulders = egui::Rounding { nw: size * 0.055, ne: size * 0.055, sw: 0.0, se: 0.0 };
+    painter.rect_filled(Rect::from_min_max(at(0.43, 0.468), at(0.57, 0.665)), shoulders, Color32::WHITE);
+    painter.add(Shape::convex_polygon(vec![
+        at(0.43, 0.640), at(0.57, 0.640), at(0.534, 0.792), at(0.466, 0.792),
+    ], Color32::WHITE, Stroke::NONE));
+}
+
 pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, on: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     if ui.is_rect_visible(rect) {
@@ -567,6 +589,14 @@ pub fn play_button(ui: &mut Ui, playing: bool, size: f32, custom: Option<&str>) 
 }
 
 pub fn nav(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> Response {
+    nav_row(ui, label, selected, |painter, spot, ink| paint(painter, spot, icon, ink))
+}
+
+pub fn nav_logo(ui: &mut Ui, label: &str, selected: bool) -> Response {
+    nav_row(ui, label, selected, |painter, spot, _ink| podcast_logo(painter, spot))
+}
+
+fn nav_row(ui: &mut Ui, label: &str, selected: bool, mark: impl FnOnce(&egui::Painter, Rect, Color32)) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
     if ui.is_rect_visible(rect) {
         let v = ui.visuals();
@@ -578,11 +608,31 @@ pub fn nav(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> Response {
         } else if response.hovered() {
             ui.painter().rect_filled(rect, 10.0, v.strong_text_color().gamma_multiply(0.08));
         }
-        paint(ui.painter(), Rect::from_center_size(rect.left_center() + Vec2::new(20.0, 0.0), Vec2::splat(18.0)), icon, if selected { accent } else { ink });
+        mark(ui.painter(), Rect::from_center_size(rect.left_center() + Vec2::new(20.0, 0.0), Vec2::splat(18.0)), if selected { accent } else { ink });
         let font = if selected { strong(14.0) } else { FontId::proportional(14.0) };
         let galley = ui.painter().layout_no_wrap(label.to_string(), font, ink);
         let at = Pos2::new(rect.left() + 40.0, rect.center().y - galley.size().y / 2.0);
         ui.painter().with_clip_rect(rect.shrink2(Vec2::new(6.0, 0.0))).galley(at, galley, ink);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+// a menu row with an arrow at its end, which opens when it is clicked and not on hover
+pub fn menu_row(ui: &mut Ui, label: &str, open: bool) -> Response {
+    let height = ui.spacing().interact_size.y.max(26.0);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let v = ui.visuals();
+        if response.hovered() || open {
+            let fill = if response.hovered() { v.widgets.hovered.weak_bg_fill } else { v.widgets.open.weak_bg_fill };
+            ui.painter().rect_filled(rect, v.widgets.inactive.rounding, fill);
+        }
+        let ink = if response.hovered() { v.strong_text_color() } else { v.text_color() };
+        let pad = ui.spacing().button_padding.x.max(2.0);
+        let galley = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(14.0), ink);
+        ui.painter().galley(Pos2::new(rect.left() + pad, rect.center().y - galley.size().y / 2.0), galley, ink);
+        let spot = Rect::from_center_size(Pos2::new(rect.right() - pad - 5.0, rect.center().y), Vec2::splat(13.0));
+        paint(ui.painter(), spot, if open { Icon::ChevronDown } else { Icon::ChevronRight }, ink);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

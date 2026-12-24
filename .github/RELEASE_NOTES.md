@@ -1,6 +1,12 @@
 Cardify plays the music on a music card (the kind with a microSD card in it), or any music folder.
 
-**What's new in 0.2.0**
+**What's new in 0.2.3**
+
+- **Podcasts in the sidebar.** Library has a Podcasts row with its own violet mark, and a page listing every episode. Mark a song as an episode from its `•••` menu; the page has Play all and Shuffle.
+- **The `•••` menu no longer gets in your way.** Genre, Move to another album and Cover used to open the moment the pointer crossed them, so going down the menu to the video items or Podcast was blocked by them. They now open only when you click their arrow, right under the row, and close again on a second click.
+- **Podcast label (0.2.1).** A song can be marked as a podcast: the letter P joins its label, beside any rating letters.
+
+**What was in 0.2.0**
 
 - **A new look.** Studio (black, violet and green, with a green accent) is the default for a new install, beside Aurora, Ember, Mono (black and white) and the classic themes. Panels are liquid glass over a blurred background: the theme's gradient, the playing song's album art, one colour, or pictures you upload to Cardify's own gallery, each in colour or black and white. Settings (the gear) sets the theme, the accent colour, the background, glass, blur and dim, and has tabs for Spotify, music videos and tags.
 - **Visualizer.** 31 visualizers driven by the song that is playing, on their page, full screen, in their own window or as picture in picture. Particle sphere is the glowing sphere of dots from music channels.
@@ -17,13 +23,13 @@ Cardify plays the music on a music card (the kind with a microSD card in it), or
 
 | Your computer | File |
 | --- | --- |
-| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.0-macos-arm64.dmg` |
-| Windows PC | `Cardify_0.2.0_x64-setup.exe` (or the `.msi`) |
-| Windows PC, nothing installed | `Cardify-0.2.0-windows-x64-portable.zip` |
-| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.0_amd64.deb` |
-| Linux PC (most others) | `cardify_0.2.0_x86_64.AppImage` |
-| Linux PC, nothing installed | `Cardify-0.2.0-linux-x64.tar.gz` |
-| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.0-android.apk` |
+| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.3-macos-arm64.dmg` |
+| Windows PC | `Cardify_0.2.3_x64-setup.exe` (or the `.msi`) |
+| Windows PC, nothing installed | `Cardify-0.2.3-windows-x64-portable.zip` |
+| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.3_amd64.deb` |
+| Linux PC (most others) | `cardify_0.2.3_x86_64.AppImage` |
+| Linux PC, nothing installed | `Cardify-0.2.3-linux-x64.tar.gz` |
+| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.3-android.apk` |
 
 **The first time on a Mac.** Cardify is signed ad hoc, not by Apple, so macOS may say it "can't be opened" or "is damaged". After dragging it to Applications, paste this into Terminal once:
 

@@ -101,7 +101,7 @@ fn missing_text(flags: u8) -> String {
 }
 
 #[derive(PartialEq, Clone)]
-enum View { All, Liked, Albums, Album(AlbumId), Folder(String), Playlist(String), Artists, Artist(String), Wrapped(i32), Recent, Most, RecentAlbums, Suggestions, Videos, Missing, Visualizer, Watch }
+enum View { All, Liked, Albums, Album(AlbumId), Folder(String), Playlist(String), Artists, Artist(String), Wrapped(i32), Recent, Most, RecentAlbums, Suggestions, Videos, Missing, Visualizer, Watch, Podcasts }
 
 // what you picked in a song's music video menu
 #[derive(Clone, Copy)]
@@ -276,6 +276,22 @@ fn badge(ui: &mut egui::Ui, label: &str) {
             if podcast { tile.on_hover_text("Podcast"); }
         }
     });
+}
+
+fn fold_row(ui: &mut egui::Ui, label: &str, name: &str) -> bool {
+    let id = ui.id().with(("cardify_fold", name));
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+    let open = state.is_open();
+    if ui::menu_row(ui, label, open).clicked() { state.set_open(!open); }
+    state.store(ui.ctx());
+    open
+}
+
+fn fold_body<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.spacing_mut().indent = 12.0;
+    let body = ui.indent("cardify_fold_body", add).inner;
+    ui.add_space(2.0);
+    body
 }
 
 const GENRES: &[&str] = &[
@@ -2029,13 +2045,13 @@ impl App {
         }
     }
 
-    fn move_menu(&mut self, ui: &mut egui::Ui, i: usize) {
-        ui.menu_button("Move to another album", |ui| {
+    fn move_body(&mut self, ui: &mut egui::Ui, i: usize) {
+        let mut target = None;
+        fold_body(ui, |ui| {
             ui.add(egui::TextEdit::singleline(&mut self.move_text).id(egui::Id::new("move_album")).hint_text("Album name"));
             let typed = self.move_text.trim().to_string();
             let here = self.songs[i].album.clone();
             let albums: BTreeSet<AlbumId> = self.songs.iter().map(|s| s.album.clone()).collect();
-            let mut target = None;
             if !typed.is_empty() && !albums.iter().any(|a| a.0 == typed) && ui.button(format!("New album “{typed}”")).clicked() {
                 target = Some(Some((typed.replace(['\t', '\n'], " "), "Moved".to_string())));
             }
@@ -2043,18 +2059,18 @@ impl App {
                 target = Some(None);
             }
             ui.separator();
-            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(220.0).id_source("move_albums").show(ui, |ui| {
                 let low = typed.to_lowercase();
                 for id in albums.iter().filter(|a| **a != here && a.0.to_lowercase().contains(&low)).take(100) {
                     if ui.button(&id.0).clicked() { target = Some(Some(id.clone())); }
                 }
             });
-            if let Some(t) = target {
-                self.move_to_album(i, t);
-                self.move_text.clear();
-                ui.close_menu();
-            }
         });
+        if let Some(t) = target {
+            self.move_to_album(i, t);
+            self.move_text.clear();
+            ui.close_menu();
+        }
     }
 
     // the small window that links a playlist to Spotify, with the sign-in under it
@@ -2225,14 +2241,14 @@ impl App {
 
     // the picture this song shows: its own, one another song of the album carries, or an
     // image file from anywhere on this Mac
-    fn cover_menu(&mut self, ui: &mut egui::Ui, i: usize) {
+    fn cover_body(&mut self, ui: &mut egui::Ui, i: usize) {
         let mut pick: Option<Option<String>> = None;
         let mut from_file = false;
         let here = self.songs[i].art;
         let album = self.songs[i].album.clone();
         let picked = self.art_picks.contains_key(&self.songs[i].key);
-        ui.menu_button("Cover", |ui| {
-            let ctx = ui.ctx().clone();
+        let ctx = ui.ctx().clone();
+        fold_body(ui, |ui| {
             let arts = self.album_arts(&album);
             // one row per picture the album's files carry, so the choice can be made by eye
             for (art, count) in arts.iter().take(8) {
@@ -2247,18 +2263,16 @@ impl App {
                     let mark = if *art == here { "✓ " } else { "" };
                     let text = format!("{mark}{count} song{}", if *count == 1 { "" } else { "s" });
                     let label = ui.selectable_label(*art == here, text);
-                    if picture || label.clicked() {
-                        pick = Some(source);
-                        ui.close_menu();
-                    }
+                    if picture || label.clicked() { pick = Some(source); }
                 });
             }
             if arts.len() > 8 { ui.label(egui::RichText::new(format!("and {} more pictures", arts.len() - 8)).color(spotify_grey())); }
             ui.separator();
-            if ui.button("Use an image file (saved into the song)...").on_hover_text("Picks a jpg or png from this Mac and writes it into the song's file, replacing the art it carries").clicked() { from_file = true; ui.close_menu(); }
-            if picked && ui.button("Back to the song's own cover").clicked() { pick = Some(None); ui.close_menu(); }
+            if ui.button("Use an image file (saved into the song)...").on_hover_text("Picks a jpg or png from this Mac and writes it into the song's file, replacing the art it carries").clicked() { from_file = true; }
+            if picked && ui.button("Back to the song's own cover").clicked() { pick = Some(None); }
             if picked { ui.label(egui::RichText::new("Changed by hand").color(spotify_grey())); }
         });
+        if pick.is_some() || from_file { ui.close_menu(); }
         if let Some(source) = pick { self.set_art(i, source); }
         if from_file { self.set_art_file(i); }
     }
@@ -2272,10 +2286,10 @@ impl App {
         }
     }
 
-    fn genre_menu(&mut self, ui: &mut egui::Ui, key: String) {
+    fn genre_body(&mut self, ui: &mut egui::Ui, key: String) {
         let mut chosen: Option<String> = None;
-        ui.menu_button("Genre", |ui| {
-            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+        fold_body(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(240.0).id_source("genre_list").show(ui, |ui| {
                 for &genre in GENRES {
                     if ui.button(genre).clicked() { chosen = Some(genre.to_string()); }
                 }
@@ -2294,9 +2308,11 @@ impl App {
                     }
                 }
             });
-            if chosen.is_some() { ui.close_menu(); }
         });
-        if let Some(genre) = chosen { self.set_genre(&key, &genre); }
+        if let Some(genre) = chosen {
+            self.set_genre(&key, &genre);
+            ui.close_menu();
+        }
     }
 
     fn label_menu(&mut self, ui: &mut egui::Ui, key: String, album: bool) {
@@ -2316,6 +2332,11 @@ impl App {
                 ui.close_menu();
             }
         }
+    }
+
+    // a song is an episode when its label carries the P, which is where podcasts live on a card
+    fn is_podcast(&self, key: &str) -> bool {
+        self.labels.get(&format!("song\t{key}")).is_some_and(|l| l.contains('P'))
     }
 
     // a song's rating stays as it is; podcast is a letter of its own, so it goes beside it
@@ -2970,6 +2991,7 @@ impl App {
             let s = &self.songs[i];
             let in_view = match &self.view {
                 View::All | View::Albums | View::Artists | View::Wrapped(_) | View::Suggestions | View::Videos | View::Visualizer | View::Watch => true,
+                View::Podcasts => self.is_podcast(&s.key),
                 View::Missing => s.missing != 0,
                 View::Artist(a) => s.artists.contains(a),
                 View::Album(a) => &s.album == a,
@@ -3196,9 +3218,9 @@ impl App {
                     ui.menu_button(egui::RichText::new("•••").size(15.0), |ui| {
                         self.label_menu(ui, song_key.clone(), false);
                         ui.separator();
-                        self.genre_menu(ui, song_key.clone());
-                        self.move_menu(ui, i);
-                        self.cover_menu(ui, i);
+                        if fold_row(ui, "Genre", "genre") { self.genre_body(ui, song_key.clone()); }
+                        if fold_row(ui, "Move to another album", "move") { self.move_body(ui, i); }
+                        if fold_row(ui, "Cover", "cover") { self.cover_body(ui, i); }
                         ui.separator();
                         if self.videos.contains_key(&self.songs[i].key) {
                             if ui.button("Watch music video").clicked() { video_action = Some((i, VideoAction::Watch)); ui.close_menu(); }
@@ -3908,6 +3930,9 @@ impl eframe::App for App {
                 let clips = self.clips.len();
                 let videos = if clips > 0 { format!("Music videos  {clips}") } else { "Music videos".into() };
                 if ui::nav(ui, Icon::Film, &videos, matches!(self.view, View::Videos | View::Watch)).clicked() { go = Some(View::Videos); }
+                let episodes = self.songs.iter().filter(|s| self.is_podcast(&s.key)).count();
+                let podcasts = if episodes > 0 { format!("Podcasts  {episodes}") } else { "Podcasts".into() };
+                if ui::nav_logo(ui, &podcasts, self.view == View::Podcasts).clicked() { go = Some(View::Podcasts); }
                 if let Some(n) = self.untagged.or((self.view == View::Missing).then_some(0)) {
                     let (icon, text) = if n == 0 { (Icon::Check, "All songs tagged".to_string()) } else { (Icon::Check, format!("Tags to check  {n}")) };
                     if ui::nav(ui, icon, &text, self.view == View::Missing).clicked() { go = Some(View::Missing); }
@@ -4066,7 +4091,7 @@ impl App {
                 self.view = match page {
                     Page::Home => View::All, Page::ForYou => View::Suggestions, Page::Visualizer => View::Visualizer,
                     Page::Liked => View::Liked, Page::Recent => View::Recent, Page::Albums => View::Albums,
-                    Page::Artists => View::Artists, Page::Videos => View::Videos,
+                    Page::Artists => View::Artists, Page::Videos => View::Videos, Page::Podcasts => View::Podcasts,
                 };
             }
             A::About => self.show_about = true,
@@ -4106,6 +4131,33 @@ impl App {
         self.shuffle = shuffled;
         self.queue = list;
         self.play(first);
+    }
+
+    // the podcasts page: the mark the sidebar carries, and the episodes it stands for
+    fn podcasts_header(&mut self, ui: &mut egui::Ui, list: &[usize]) {
+        let mut play = None;
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(88.0, 88.0), egui::Sense::hover());
+            ui::podcast_logo(ui.painter(), rect);
+            ui.add_space(10.0);
+            ui.vertical(|ui| {
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new("PODCASTS").font(ui::strong(11.0)).color(ui.visuals().weak_text_color()).extra_letter_spacing(1.0));
+                ui.label(egui::RichText::new("Your episodes").font(ui::strong(30.0)).color(ui.visuals().strong_text_color()));
+                if list.is_empty() {
+                    ui.label(egui::RichText::new("Nothing here yet. Open a song's ••• menu and choose Podcast to make it an episode.").color(ui.visuals().weak_text_color()));
+                } else {
+                    ui.label(egui::RichText::new(format!("{} episode{}", list.len(), if list.len() == 1 { "" } else { "s" })).color(ui.visuals().weak_text_color()));
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui::pill(ui, Some(Icon::Play), "Play all", true).clicked() { play = Some(false); }
+                        if ui::pill(ui, Some(Icon::Shuffle), "Shuffle", false).clicked() { play = Some(true); }
+                    });
+                }
+            });
+        });
+        if let Some(shuffled) = play { self.play_list(list.to_vec(), shuffled); }
+        ui.add_space(12.0);
     }
 
     fn visualizer_page(&mut self, ui: &mut egui::Ui) {
@@ -4607,7 +4659,7 @@ impl App {
                             ui.menu_button(egui::RichText::new("•••").size(16.0), |ui| {
                                 self.label_menu(ui, album_key.clone(), true);
                                 ui.separator();
-                                self.genre_menu(ui, album_key.clone());
+                                if fold_row(ui, "Genre", "genre") { self.genre_body(ui, album_key.clone()); }
                             }).response.on_hover_text("Rating and genre");
                         });
                     });
@@ -4649,6 +4701,7 @@ impl App {
                 return;
             }
             let list = self.visible();
+            if self.view == View::Podcasts { self.podcasts_header(ui, &list); }
             self.song_rows(ui, ctx, list);
         }
     }
@@ -4826,5 +4879,35 @@ mod tests {
         // a place outside the list leaves the order as it was
         assert_eq!(moved_name(&names, 0, 5), names);
         assert_eq!(moved_name(&names, 1, 1), names);
+    }
+
+    // the arrow in a menu opens what it holds when it is clicked; a pointer on its way down the
+    // menu used to open it, and the part that opened covered the rows below
+    #[test]
+    fn an_arrow_opens_on_a_click_and_never_on_the_pointer_passing_over_it() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0));
+        let at = egui::pos2(40.0, 20.0);
+        let button = |pressed: bool| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let frame = |events: Vec<egui::Event>| -> bool {
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut open = false;
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if fold_row(ui, "Genre", "genre") {
+                        fold_body(ui, |ui| { ui.label("Pop"); });
+                        open = true;
+                    }
+                });
+            });
+            open
+        };
+        frame(Vec::new());
+        assert!(!frame(vec![egui::Event::PointerMoved(at)]), "the pointer passing over the row opened it");
+        assert!(!frame(vec![egui::Event::PointerMoved(at)]));
+        assert!(!frame(vec![button(true), button(false)]), "the click did not reach the row");
+        assert!(frame(Vec::new()), "the click did not open the row");
+        assert!(frame(vec![button(true), button(false)]));
+        assert!(!frame(Vec::new()), "the second click did not close the row");
     }
 }

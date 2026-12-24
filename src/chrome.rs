@@ -2,7 +2,7 @@ use crate::ui;
 use eframe::egui::{self, Color32, CursorIcon, ResizeDirection, Sense, Vec2, ViewportCommand};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Page { Home, ForYou, Visualizer, Liked, Recent, Albums, Artists, Videos }
+pub enum Page { Home, ForYou, Visualizer, Liked, Recent, Albums, Artists, Videos, Podcasts }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Action {
@@ -58,6 +58,7 @@ pub fn menu_bar(ui: &mut egui::Ui, shuffle: bool, repeat: bool, compact: bool) -
             item(ui, "Albums", &format!("{key}+6"), Action::Go(Page::Albums));
             item(ui, "Artists", &format!("{key}+7"), Action::Go(Page::Artists));
             item(ui, "Music Videos", &format!("{key}+8"), Action::Go(Page::Videos));
+            item(ui, "Podcasts", &format!("{key}+9"), Action::Go(Page::Podcasts));
             ui.separator();
             item(ui, "Mini Player", &format!("{key}+Shift+M"), Action::Mini);
             item(ui, "Full Screen", "F11", Action::Fullscreen);
@@ -90,6 +91,7 @@ pub fn shortcuts(ctx: &egui::Context) -> Option<Action> {
         (c, egui::Key::Num1, Action::Go(Page::Home)), (c, egui::Key::Num2, Action::Go(Page::ForYou)), (c, egui::Key::Num3, Action::Go(Page::Visualizer)),
         (c, egui::Key::Num4, Action::Go(Page::Liked)), (c, egui::Key::Num5, Action::Go(Page::Recent)), (c, egui::Key::Num6, Action::Go(Page::Albums)),
         (c, egui::Key::Num7, Action::Go(Page::Artists)), (c, egui::Key::Num8, Action::Go(Page::Videos)),
+        (c, egui::Key::Num9, Action::Go(Page::Podcasts)),
         (egui::Modifiers::NONE, egui::Key::F11, Action::Fullscreen),
         (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::M, Action::Mini),
     ];
@@ -191,13 +193,14 @@ mod native {
 
     static EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-    const ITEMS: [(&str, Action); 22] = [
+    const ITEMS: [(&str, Action); 23] = [
         ("open", Action::OpenCard), ("refresh", Action::Refresh), ("new-playlist", Action::NewPlaylist), ("appearance", Action::Appearance),
         ("play", Action::PlayPause), ("stop", Action::Stop), ("next", Action::Next), ("previous", Action::Previous),
         ("forward", Action::Forward), ("back", Action::Back), ("shuffle", Action::Shuffle), ("repeat", Action::Repeat),
         ("home", Action::Go(Page::Home)), ("for-you", Action::Go(Page::ForYou)), ("visualizer", Action::Go(Page::Visualizer)),
         ("liked", Action::Go(Page::Liked)), ("recent", Action::Go(Page::Recent)), ("albums", Action::Go(Page::Albums)),
-        ("artists", Action::Go(Page::Artists)), ("videos", Action::Go(Page::Videos)), ("volume-up", Action::VolumeUp), ("mini", Action::Mini),
+        ("artists", Action::Go(Page::Artists)), ("videos", Action::Go(Page::Videos)), ("podcasts", Action::Go(Page::Podcasts)),
+        ("volume-up", Action::VolumeUp), ("mini", Action::Mini),
     ];
 
     fn entry(id: &str, text: &str, key: Option<(Modifiers, Code)>) -> MenuItem {
@@ -244,6 +247,7 @@ mod native {
                 &entry("visualizer", "Visualizer", Some((cmd, Code::Digit3))), &entry("liked", "Liked Songs", Some((cmd, Code::Digit4))),
                 &entry("recent", "Recently Played", Some((cmd, Code::Digit5))), &entry("albums", "Albums", Some((cmd, Code::Digit6))),
                 &entry("artists", "Artists", Some((cmd, Code::Digit7))), &entry("videos", "Music Videos", Some((cmd, Code::Digit8))),
+                &entry("podcasts", "Podcasts", Some((cmd, Code::Digit9))),
                 &PredefinedMenuItem::separator(), &entry("mini", "Mini Player", Some((cmd | Modifiers::SHIFT, Code::KeyM))), &PredefinedMenuItem::fullscreen(None),
             ])?;
             window.append_items(&[&PredefinedMenuItem::minimize(None), &PredefinedMenuItem::maximize(None)])?;

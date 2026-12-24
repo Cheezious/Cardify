@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.3
+
+### New
+- Podcasts in the sidebar: a row in Library with its own mark (a violet tile with the arcs and the microphone) and a page listing every episode, with Play all and Shuffle. A song becomes an episode through Podcast in its `•••` menu; the P stays in `labels.txt`, so a card keeps working with every version.
+
+### Fixed
+- A song's `•••` menu no longer gets blocked on the way down. Genre, Move to another album and Cover used to open as submenus the moment the pointer crossed them, covering the video items and Podcast below. Each now opens under its own row when its arrow is clicked, and closes on a second click.
+
 ## 0.2.0
 
 ### New
