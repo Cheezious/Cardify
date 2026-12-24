@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.3
+## 0.2.4
 
 ### New
 - Podcasts in the sidebar: a row in Library with its own mark (a violet tile with the arcs and the microphone) and a page listing every episode, with Play all and Shuffle. A song becomes an episode through Podcast in its `•••` menu; the P stays in `labels.txt`, so a card keeps working with every version.

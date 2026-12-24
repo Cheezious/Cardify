@@ -1,6 +1,6 @@
 Cardify plays the music on a music card (the kind with a microSD card in it), or any music folder.
 
-**What's new in 0.2.3**
+**What's new in 0.2.4**
 
 - **Podcasts in the sidebar.** Library has a Podcasts row with its own violet mark, and a page listing every episode. Mark a song as an episode from its `•••` menu; the page has Play all and Shuffle.
 - **The `•••` menu no longer gets in your way.** Genre, Move to another album and Cover used to open the moment the pointer crossed them, so going down the menu to the video items or Podcast was blocked by them. They now open only when you click their arrow, right under the row, and close again on a second click.
@@ -23,13 +23,13 @@ Cardify plays the music on a music card (the kind with a microSD card in it), or
 
 | Your computer | File |
 | --- | --- |
-| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.3-macos-arm64.dmg` |
-| Windows PC | `Cardify_0.2.3_x64-setup.exe` (or the `.msi`) |
-| Windows PC, nothing installed | `Cardify-0.2.3-windows-x64-portable.zip` |
-| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.3_amd64.deb` |
-| Linux PC (most others) | `cardify_0.2.3_x86_64.AppImage` |
-| Linux PC, nothing installed | `Cardify-0.2.3-linux-x64.tar.gz` |
-| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.3-android.apk` |
+| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.4-macos-arm64.dmg` |
+| Windows PC | `Cardify_0.2.4_x64-setup.exe` (or the `.msi`) |
+| Windows PC, nothing installed | `Cardify-0.2.4-windows-x64-portable.zip` |
+| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.4_amd64.deb` |
+| Linux PC (most others) | `cardify_0.2.4_x86_64.AppImage` |
+| Linux PC, nothing installed | `Cardify-0.2.4-linux-x64.tar.gz` |
+| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.4-android.apk` |
 
 **The first time on a Mac.** Cardify is signed ad hoc, not by Apple, so macOS may say it "can't be opened" or "is damaged". After dragging it to Applications, paste this into Terminal once:
 
