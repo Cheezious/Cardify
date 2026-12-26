@@ -427,7 +427,7 @@ fn sheen(ui: &Ui, rect: Rect) {
 pub enum Icon {
     Home, Sparkle, Heart, HeartFill, Clock, Disc, Stack, Chart, Person, Film, Folder, Gift, Plus, Play, Pause, Prev, Next,
     Back, Forward, Stop, Shuffle, Repeat, Volume, Search, Gear, Refresh, Card, Check, Close, Link,
-    ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Grip, Wave, PopOut, Pip, Expand, Shrink, Upload,
+    ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Grip, Wave, Dj, PopOut, Pip, Expand, Shrink, Upload,
 }
 
 pub fn dialog<R>(ctx: &egui::Context, title: &str, open: &mut bool, width: f32, add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
@@ -487,6 +487,7 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Gift => vec![Shape::rect_stroke(Rect::from_min_max(p(4.5, 10.5), p(19.5, 20.0)), 1.5 * s, stroke), Shape::rect_stroke(Rect::from_min_max(p(3.5, 7.0), p(20.5, 10.5)), 1.5 * s, stroke), line(&[(12.0, 7.0), (12.0, 20.0)]), line(&[(12.0, 7.0), (9.0, 4.0), (7.5, 5.5), (12.0, 7.0), (15.0, 4.0), (16.5, 5.5), (12.0, 7.0)])],
         Icon::Stack => vec![Shape::rect_stroke(Rect::from_min_max(p(3.5, 7.5), p(16.5, 20.5)), 2.5 * s, stroke), line(&[(7.5, 3.5), (18.0, 3.5), (20.5, 6.0), (20.5, 16.5)])],
         Icon::Wave => vec![line(&[(4.0, 10.5), (4.0, 13.5)]), line(&[(8.0, 7.0), (8.0, 17.0)]), line(&[(12.0, 3.5), (12.0, 20.5)]), line(&[(16.0, 8.0), (16.0, 16.0)]), line(&[(20.0, 10.5), (20.0, 13.5)])],
+        Icon::Dj => vec![line(&[(3.5, 12.0), (20.5, 12.0)]), line(&[(6.5, 6.0), (6.5, 18.0)]), line(&[(12.0, 4.0), (12.0, 20.0)]), line(&[(17.5, 7.5), (17.5, 16.5)])],
         Icon::PopOut => vec![line(&[(13.5, 4.5), (4.5, 4.5), (4.5, 19.5), (19.5, 19.5), (19.5, 10.5)]), line(&[(11.0, 13.0), (20.0, 4.0)]), line(&[(14.5, 4.0), (20.0, 4.0), (20.0, 9.5)])],
         Icon::Pip => vec![Shape::rect_stroke(Rect::from_min_max(p(3.0, 5.0), p(21.0, 19.0)), 2.5 * s, stroke), Shape::rect_filled(Rect::from_min_max(p(12.0, 11.5), p(18.5, 16.5)), 1.5 * s, color)],
         Icon::Expand => vec![line(&[(4.0, 9.5), (4.0, 4.0), (9.5, 4.0)]), line(&[(14.5, 4.0), (20.0, 4.0), (20.0, 9.5)]), line(&[(20.0, 14.5), (20.0, 20.0), (14.5, 20.0)]), line(&[(9.5, 20.0), (4.0, 20.0), (4.0, 14.5)])],

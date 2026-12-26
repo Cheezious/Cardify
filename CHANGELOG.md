@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### New
+- DJ mode, on its own page in Discover (Cmd or Ctrl+Shift+D, or View > DJ Mode): a timeline of the song you are playing, with timestamps on it. Type a time like `1:24.5` and press Add, or press Now to take where the song is; click a timestamp to jump there. The timestamps are kept on the card, in `cues.txt` inside `cardify.txt`.
+- Repeating parts: mark A and B where a part starts and ends (Mark A here and Mark B here, or type the two times), and Repeat plays that part again and again. Parts are kept per song in `loops.txt`, so a chorus or a beat can be found again next time; each one plays from its own row.
+
 ## 0.2.4
 
 ### New

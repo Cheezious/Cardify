@@ -101,7 +101,7 @@ fn missing_text(flags: u8) -> String {
 }
 
 #[derive(PartialEq, Clone)]
-enum View { All, Liked, Albums, Album(AlbumId), Folder(String), Playlist(String), Artists, Artist(String), Wrapped(i32), Recent, Most, RecentAlbums, Suggestions, Videos, Missing, Visualizer, Watch, Podcasts }
+enum View { All, Liked, Albums, Album(AlbumId), Folder(String), Playlist(String), Artists, Artist(String), Wrapped(i32), Recent, Most, RecentAlbums, Suggestions, Videos, Missing, Visualizer, Watch, Podcasts, Dj }
 
 // what you picked in a song's music video menu
 #[derive(Clone, Copy)]
@@ -128,6 +128,69 @@ fn moved_name(names: &[String], from: usize, to: usize) -> Vec<String> {
     let name = out.remove(from);
     out.insert(to, name);
     out
+}
+
+// DJ mode: a time as minutes, seconds and tenths ("1:23.5"); the same back from "1:23.5", "1:23" or "83"
+fn clock(seconds: f32) -> String {
+    let tenths = (seconds.max(0.0) * 10.0).round() as u32;
+    format!("{}:{:02}.{}", tenths / 600, tenths % 600 / 10, tenths % 10)
+}
+
+fn stamp(text: &str) -> Option<f32> {
+    let parts: Vec<&str> = text.trim().split(':').collect();
+    if parts.is_empty() || parts.len() > 3 || parts.iter().any(|p| p.trim().is_empty()) { return None; }
+    let mut total = 0.0_f32;
+    for part in parts {
+        let value: f32 = part.trim().replace(',', ".").parse().ok()?;
+        if !value.is_finite() || value < 0.0 { return None; }
+        total = total * 60.0 + value;
+    }
+    total.is_finite().then_some(total)
+}
+
+// the part of a song that repeats: off means nothing, and A and B in either order are the same part
+fn repeat_span(on: bool, a: Option<f32>, b: Option<f32>) -> Option<(f32, f32)> {
+    let (a, b) = (a?, b?);
+    let (lo, hi) = (a.min(b), a.max(b));
+    (on && hi - lo > 0.1).then_some((lo, hi))
+}
+
+// timestamps (cues.txt: "song<tab>seconds") and repeating parts (loops.txt: "song<tab>from<tab>to"), per song key
+fn cues_from(text: &str) -> HashMap<String, Vec<f32>> {
+    let mut cues: HashMap<String, Vec<f32>> = HashMap::new();
+    for line in text.lines() {
+        let Some((key, time)) = line.split_once('\t') else { continue };
+        if let Ok(time) = time.parse::<f32>() {
+            if time.is_finite() && time >= 0.0 { cues.entry(key.to_string()).or_default().push(time); }
+        }
+    }
+    for list in cues.values_mut() { list.sort_by(|a, b| a.total_cmp(b)); }
+    cues
+}
+
+fn cues_text(cues: &HashMap<String, Vec<f32>>) -> String {
+    let mut lines: Vec<String> = cues.iter().flat_map(|(key, list)| list.iter().map(move |t| format!("{key}\t{t:.2}"))).collect();
+    lines.sort();
+    lines.into_iter().map(|line| line + "\n").collect()
+}
+
+fn loops_from(text: &str) -> HashMap<String, Vec<(f32, f32)>> {
+    let mut loops: HashMap<String, Vec<(f32, f32)>> = HashMap::new();
+    for line in text.lines() {
+        let mut parts = line.split('\t');
+        let (Some(key), Some(a), Some(b)) = (parts.next(), parts.next(), parts.next()) else { continue };
+        let (Ok(a), Ok(b)) = (a.parse::<f32>(), b.parse::<f32>()) else { continue };
+        let (lo, hi) = (a.min(b), a.max(b));
+        if a.is_finite() && b.is_finite() && lo >= 0.0 && hi - lo > 0.1 { loops.entry(key.to_string()).or_default().push((lo, hi)); }
+    }
+    for list in loops.values_mut() { list.sort_by(|x, y| x.0.total_cmp(&y.0)); }
+    loops
+}
+
+fn loops_text(loops: &HashMap<String, Vec<(f32, f32)>>) -> String {
+    let mut lines: Vec<String> = loops.iter().flat_map(|(key, list)| list.iter().map(move |(a, b)| format!("{key}\t{a:.2}\t{b:.2}"))).collect();
+    lines.sort();
+    lines.into_iter().map(|line| line + "\n").collect()
 }
 
 // the picture inside the song file, or an image sitting in its folder
@@ -938,6 +1001,19 @@ struct App {
     now: Option<usize>,
     shuffle: bool,
     repeat: bool,
+    // DJ mode: timestamps and repeating parts by song key, the ends being marked, whether the part repeats, and the typed time
+    cues: HashMap<String, Vec<f32>>,
+    loops: HashMap<String, Vec<(f32, f32)>>,
+    dj_a: Option<f32>,
+    dj_b: Option<f32>,
+    dj_on: bool,
+    dj_time: String,
+    dj_a_text: String,
+    dj_b_text: String,
+    // the length of a song that isn't playing, by its key, read once for the DJ timeline
+    dj_len: (String, f32),
+    // the song the marks A and B belong to, so they are dropped when another song comes along
+    dj_key: String,
     volume: f32,
     speed: f32,
     scan: Option<(Instant, Instant)>,
@@ -994,7 +1070,7 @@ impl App {
             _stream: stream, handle, sink: None, root: card, songs: vec![], covers: HashMap::new(),
             art_picks: HashMap::new(), icons: HashMap::new(), playlist_icons: HashMap::new(), rename_text: String::new(), rename_for: String::new(), spotify_links: HashMap::new(), linked: None, spotify_text: String::new(), spotify_rx, spotify_tx, client_id, token, login_open: false, link_for: None, show_missing: false, liked: HashSet::new(), view: View::All, suggestions: vec![], suggest_sig: (0, 0, 0, 0, 0), suggest_nonce: 0, colours: load_colours(), look: load_look(), show_colours: false, settings_tab: 0, ffmpeg_at: None, video_pick: None, prefs: load_prefs(), tap: visualizer::tap(), visual: visualizer::Visualizer::new(load_prefs().visualizer), owns: own::all(), own_at: own::find(&load_prefs().own_visualizer), own_edit: false, own_dirty: false, own_delete: false, own_note: String::new(), own_pics: HashMap::new(), own_ground: None, show_about: false, thumbs: HashMap::new(), search: String::new(), length: 0.0, seek_len: 0.0, last_seek: None, playlists: BTreeMap::new(), playlist_order: vec![], side_sel: None, side_rename: None, side_text: String::new(), new_name: String::new(), moves: HashMap::new(), move_text: String::new(), genres: HashMap::new(), genre_text: String::new(), album_artist: String::new(),
             theme: load_theme(), queue: vec![],
-            now: None, shuffle: false, repeat: false, volume: 0.8, speed: 1.0, scan: None, scanned: false, media_hold: None, glow: None, controls_w: 0.0, right_w: 0.0, videos: HashMap::new(), clips: vec![], fixes: HashMap::new(), removing: None, untagged: None, video_tx, video_rx,
+            now: None, shuffle: false, repeat: false, cues: HashMap::new(), loops: HashMap::new(), dj_a: None, dj_b: None, dj_on: false, dj_time: String::new(), dj_a_text: String::new(), dj_b_text: String::new(), dj_len: (String::new(), 0.0), dj_key: String::new(), volume: 0.8, speed: 1.0, scan: None, scanned: false, media_hold: None, glow: None, controls_w: 0.0, right_w: 0.0, videos: HashMap::new(), clips: vec![], fixes: HashMap::new(), removing: None, untagged: None, video_tx, video_rx,
             status: "Insert your card, then open it.".into(),
         }
     }
@@ -1195,6 +1271,7 @@ impl App {
         // if the playing song was deleted from the card, it stops
         self.sink = if self.now.is_some() { sink } else { None };
         self.view = view;
+        if self.sink.is_none() { self.dj_on = false; }
         self.reported = None;
         self.glow = None;
         let after = self.songs.len();
@@ -1318,6 +1395,8 @@ impl App {
         self.videos = card_text(&root, "videos.txt").unwrap_or_default().lines()
             .filter_map(|l| l.split_once('\t')).map(|(key, name)| (key.to_string(), name.to_string())).collect();
         self.clips = self.find_clips();
+        self.cues = cues_from(&card_text(&root, "cues.txt").unwrap_or_default());
+        self.loops = loops_from(&card_text(&root, "loops.txt").unwrap_or_default());
         self.untagged = None;
         let untagged = self.songs.iter().filter(|s| s.missing != 0).count();
         if untagged > 0 { self.untagged = Some(untagged); }
@@ -1335,6 +1414,8 @@ impl App {
     }
 
     fn play(&mut self, i: usize) -> bool {
+        let key = self.songs[i].key.clone();
+        self.dj_bind(&key);
         self.sink = None;
         self.now = Some(i);
         self.video = None;
@@ -2447,11 +2528,181 @@ impl App {
         }
     }
 
+    // the same jump for the buttons and the keys: leaving the repeating part turns the repeat off
+    fn jump_to(&mut self, seconds: f32) -> Result<(), rodio::source::SeekError> {
+        let inside = self.dj_marked().is_some_and(|(a, b)| seconds >= a - 0.05 && seconds <= b + 0.05);
+        if self.dj_marked().is_some() && !inside { self.dj_on = false; }
+        self.seek_heard(seconds)
+    }
+
+    // the song the playhead belongs to: what plays, or else what the page is about
+    fn dj_song(&self) -> Option<usize> {
+        self.now.or_else(|| if self.view == View::Dj { self.visible().first().copied() } else { None })
+    }
+
+    // A and B belong to one song; another song starts with none, so marks never leak across songs
+    fn dj_bind(&mut self, key: &str) {
+        if self.dj_key == key { return; }
+        self.dj_key = key.to_string();
+        self.dj_a = None;
+        self.dj_b = None;
+        self.dj_on = false;
+        self.dj_a_text.clear();
+        self.dj_b_text.clear();
+    }
+
+    // where the end being marked goes: the playhead, or the song's start when nothing plays
+    fn dj_spot(&self) -> f32 {
+        let total = if self.seek_len > 0.0 { self.seek_len } else { self.length };
+        if self.sink.is_some() { self.heard() } else { 0.0 }.clamp(0.0, total.max(0.0))
+    }
+
+    // A and B mark where a repeating part starts and ends, where the playhead is. A closed part is
+    // kept on the card and repeats while Repeat is on; marking B again moves its end while it runs
+    fn dj_set_a(&mut self) {
+        if let Some(i) = self.dj_song() { let key = self.songs[i].key.clone(); self.dj_bind(&key); }
+        let spot = self.dj_spot();
+        self.dj_a = Some(spot);
+        self.dj_a_text = clock(spot);
+        if self.dj_b.is_some_and(|b| b <= spot + 0.05) { self.dj_b = None; self.dj_b_text.clear(); }
+        self.status = format!("A at {}", clock(spot));
+    }
+
+    fn dj_set_b(&mut self) {
+        let Some(i) = self.dj_song() else { return };
+        let spot = self.dj_spot();
+        let Some((a, b)) = repeat_span(true, self.dj_a, Some(spot)) else {
+            self.status = if self.dj_a.is_some() { "Mark A earlier than B.".into() } else { "Mark A first, then mark B.".into() };
+            return;
+        };
+        self.dj_b = Some(spot);
+        self.dj_b_text = clock(spot);
+        let key = self.songs[i].key.clone();
+        self.dj_bind(&key);
+        let list = self.loops.entry(key).or_default();
+        if !list.iter().any(|&(x, y)| (x - a).abs() < 0.05 && (y - b).abs() < 0.05) { list.push((a, b)); }
+        self.save_loops();
+        self.dj_on = true;
+        self.status = format!("Repeating {} to {} ({:.1} s). Repeat turns it off.", clock(a), clock(b), b - a);
+    }
+
+    fn save_loops(&mut self) {
+        if card_write(&self.root, "loops.txt", loops_text(&self.loops)).is_err() {
+            self.status = "Couldn't save the repeating part. Is the card locked?".into();
+        }
+    }
+
+    // the part as (from, to), in the song's own seconds: dj_part is what A and B mark, dj_marked is what repeats now
+    fn dj_part(&self) -> Option<(f32, f32)> { repeat_span(true, self.dj_a, self.dj_b) }
+
+    fn dj_marked(&self) -> Option<(f32, f32)> { repeat_span(self.dj_on, self.dj_a, self.dj_b) }
+
+    fn dj_loop(&mut self) {
+        let Some((a, b)) = self.dj_marked() else { return };
+        let Some(sink) = &self.sink else { return };
+        if sink.is_paused() || sink.empty() || self.scrub.is_some() { return; }
+        if self.heard() >= b {
+            if self.seek_heard(a).is_err() {
+                self.dj_on = false;
+                self.status = "This file type can't repeat a part of itself.".into();
+            }
+        }
+    }
+
+    // the playhead moves even when nothing else does, so the DJ page keeps drawing; a repeating
+    // part is caught within a few hundredths of a second, whatever page you are on
+    fn dj_repaint(&self, ctx: &egui::Context) {
+        let playing = self.sink.as_ref().is_some_and(|s| !s.is_paused());
+        if playing && self.dj_marked().is_some() {
+            ctx.request_repaint_after(Duration::from_millis(25));
+        } else if self.view == View::Dj {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    fn dj_play(&mut self, from: f32) {
+        let total = if self.seek_len > 0.0 { self.seek_len } else { self.length };
+        let from = from.clamp(0.0, total.max(0.0));
+        match self.now {
+            None => {
+                let queue = self.visible();
+                let Some(&first) = queue.first() else { return };
+                self.queue = queue;
+                if !self.play(first) { return; }
+            }
+            Some(i) if self.sink.is_none() => { if !self.play(i) { return; } }
+            Some(_) => { if let Some(s) = self.sink.as_ref().filter(|s| s.is_paused()) { s.play(); } }
+        }
+        self.last_seek = None;
+        if self.seek_heard(from).is_err() { self.status = "This file type can't skip around.".into(); }
+    }
+
+    // jumps to a timestamp, after the number keys would have taken it for a jump in the song
+    fn dj_jump(&mut self, at: f32) {
+        if self.dj_marked().is_some_and(|(a, b)| at < a - 0.05 || at > b + 0.05) { self.dj_on = false; }
+        self.dj_play(at);
+    }
+
+    fn dj_add(&mut self) {
+        let Some(i) = self.dj_song() else { return };
+        let typed = stamp(&self.dj_time);
+        if typed.is_none() && !self.dj_time.trim().is_empty() {
+            self.status = "Type a time like 1:24.5, or leave the box empty to use where the song is.".into();
+            return;
+        }
+        let at = typed.unwrap_or_else(|| self.dj_spot());
+        let key = self.songs[i].key.clone();
+        let list = self.cues.entry(key).or_default();
+        if !list.iter().any(|&c| (c - at).abs() < 0.05) { list.push(at); }
+        list.sort_by(|a, b| a.total_cmp(b));
+        self.dj_time.clear();
+        if card_write(&self.root, "cues.txt", cues_text(&self.cues)).is_err() {
+            self.status = "Couldn't save the timestamp. Is the card locked?".into();
+        } else {
+            self.status = format!("Timestamp at {}", clock(at));
+        }
+    }
+
+    fn dj_remove_cue(&mut self, i: usize, at: f32) {
+        let key = self.songs[i].key.clone();
+        if let Some(list) = self.cues.get_mut(&key) {
+            list.retain(|&c| (c - at).abs() >= 0.05);
+            if list.is_empty() { self.cues.remove(&key); }
+        }
+        if card_write(&self.root, "cues.txt", cues_text(&self.cues)).is_err() {
+            self.status = "Couldn't save the timestamps. Is the card locked?".into();
+        }
+    }
+
+    fn dj_play_part(&mut self, i: usize, part: (f32, f32)) {
+        let key = self.songs[i].key.clone();
+        if self.now != Some(i) { self.queue = self.visible(); self.play(i); }
+        self.dj_bind(&key);
+        self.dj_a = Some(part.0);
+        self.dj_b = Some(part.1);
+        self.dj_a_text = clock(part.0);
+        self.dj_b_text = clock(part.1);
+        self.dj_on = true;
+        self.dj_play(part.0);
+        self.status = format!("Repeating part {} to {}", clock(part.0), clock(part.1));
+    }
+
+    fn dj_remove_part(&mut self, i: usize, at: (f32, f32)) {
+        let key = self.songs[i].key.clone();
+        if let Some(list) = self.loops.get_mut(&key) {
+            list.retain(|&(a, b)| (a - at.0).abs() >= 0.05 || (b - at.1).abs() >= 0.05);
+            if list.is_empty() { self.loops.remove(&key); }
+        }
+        if card_write(&self.root, "loops.txt", loops_text(&self.loops)).is_err() {
+            self.status = "Couldn't save the repeating parts. Is the card locked?".into();
+        }
+    }
+
     // jump backwards or forwards inside the current song
     fn skip(&mut self, seconds: f32) {
         if self.sink.is_none() { return; }
         let to = (self.heard() + seconds).clamp(0.0, self.length.max(0.0));
-        if self.seek_heard(to).is_err() {
+        if self.jump_to(to).is_err() {
             self.status = "This file type can't skip around.".into();
         }
     }
@@ -2922,7 +3173,7 @@ impl App {
         let from = self.heard();
         // never aim at the very last second
         let to = (total * fraction).min((total - 1.0).max(0.0));
-        if self.seek_heard(to).is_err() {
+        if self.jump_to(to).is_err() {
             self.status = "This file type can't skip around.".into();
         } else {
             self.last_seek = Some((Instant::now(), to, from));
@@ -2972,7 +3223,7 @@ impl App {
                 live && knob.changed() && self.scrub.is_none()
             };
             if jump {
-                if self.seek_heard(pos).is_err() {
+                if self.jump_to(pos).is_err() {
                     self.status = "This file type can't skip around.".into();
                 }
             }
@@ -2990,7 +3241,7 @@ impl App {
         let mut list: Vec<usize> = (0..self.songs.len()).filter(|&i| {
             let s = &self.songs[i];
             let in_view = match &self.view {
-                View::All | View::Albums | View::Artists | View::Wrapped(_) | View::Suggestions | View::Videos | View::Visualizer | View::Watch => true,
+                View::All | View::Albums | View::Artists | View::Wrapped(_) | View::Suggestions | View::Videos | View::Visualizer | View::Watch | View::Dj => true,
                 View::Podcasts => self.is_podcast(&s.key),
                 View::Missing => s.missing != 0,
                 View::Artist(a) => s.artists.contains(a),
@@ -3321,6 +3572,7 @@ impl eframe::App for App {
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.own_flush(); }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.dj_loop();
         if self.sink.as_ref().is_some_and(|s| s.empty()) {
             // a number-key jump that made the song end at once ran past the real end of the file
             let overshot = self.last_seek.filter(|(when, to, _)| when.elapsed() < Duration::from_millis(1500) && self.length - to > 3.0);
@@ -3601,7 +3853,8 @@ impl eframe::App for App {
             f == egui::Id::new("search") || f == egui::Id::new("new_playlist") || f == egui::Id::new("artist_filter")
                 || f == egui::Id::new("move_album") || f == egui::Id::new("genre_custom") || f == egui::Id::new("rename_playlist")
                 || f == egui::Id::new("playlist_rename") || f == egui::Id::new("play_icon") || f == egui::Id::new("pause_icon")
-                || f == egui::Id::new("spotify_link") || f == egui::Id::new("spotify_client")
+                || f == egui::Id::new("spotify_link") || f == egui::Id::new("spotify_client") || f == egui::Id::new("dj_time")
+                || f == egui::Id::new("dj_a") || f == egui::Id::new("dj_b")
                 // the tag boxes on the missing-tags page, which are named after their song
                 || self.fixes.keys().any(|k| f == egui::Id::new(("fix_name", k)) || f == egui::Id::new(("fix_artist", k)) || f == egui::Id::new(("fix_album", k)))
         }));
@@ -3662,6 +3915,7 @@ impl eframe::App for App {
             }
         }
         self.track_listening();
+        self.dj_repaint(ctx);
         if self.view != View::Visualizer { self.own_flush(); }
         self.refresh_suggestions();
         let mut actions = chrome::native_actions();
@@ -3916,7 +4170,7 @@ impl eframe::App for App {
             egui::ScrollArea::vertical().id_source("sidebar").auto_shrink([false, true]).show(ui, |ui| {
                 let mut go = None;
                 ui::section(ui, "Discover");
-                for (view, icon, label) in [(View::All, Icon::Home, "Home"), (View::Suggestions, Icon::Sparkle, "Made For You"), (View::Visualizer, Icon::Wave, "Visualizer")] {
+                for (view, icon, label) in [(View::All, Icon::Home, "Home"), (View::Suggestions, Icon::Sparkle, "Made For You"), (View::Visualizer, Icon::Wave, "Visualizer"), (View::Dj, Icon::Dj, "DJ mode")] {
                     if ui::nav(ui, icon, label, self.view == view).clicked() { go = Some(view); }
                 }
                 ui::section(ui, "Library");
@@ -4091,7 +4345,7 @@ impl App {
                 self.view = match page {
                     Page::Home => View::All, Page::ForYou => View::Suggestions, Page::Visualizer => View::Visualizer,
                     Page::Liked => View::Liked, Page::Recent => View::Recent, Page::Albums => View::Albums,
-                    Page::Artists => View::Artists, Page::Videos => View::Videos, Page::Podcasts => View::Podcasts,
+                    Page::Artists => View::Artists, Page::Videos => View::Videos, Page::Podcasts => View::Podcasts, Page::Dj => View::Dj,
                 };
             }
             A::About => self.show_about = true,
@@ -4131,6 +4385,188 @@ impl App {
         self.shuffle = shuffled;
         self.queue = list;
         self.play(first);
+    }
+
+    // DJ mode: the song's own timeline, with its timestamps and repeating parts on it, and buttons
+    // that mark A and B where the playhead is, so a part can be found by ear and typed from the clock
+    fn dj_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let Some(i) = self.dj_song() else {
+            ui.heading("DJ mode");
+            ui.label(egui::RichText::new("Open a card first, then play a song to mark its parts.").color(ui.visuals().weak_text_color()));
+            return;
+        };
+        let key = self.songs[i].key.clone();
+        self.dj_bind(&key);
+        let (name, artist, art) = (self.songs[i].name.clone(), self.songs[i].artists.join(", "), self.songs[i].art);
+        let playing = self.now == Some(i);
+        // a song that isn't playing has no length the player knows yet, so its file is asked once
+        if !playing && self.dj_len.0 != key {
+            self.dj_len = (key.clone(), lofty::read_from_path(&self.songs[i].path).map_or(0.0, |f| f.properties().duration().as_secs_f32()));
+        }
+        let total = if playing { self.seek_len.max(self.length) } else { self.dj_len.1 };
+        let (mut jump, mut use_time, mut remove_cue, mut mark_a, mut mark_b, mut use_part, mut remove_part) = (None, None, None, false, false, None, None);
+        let (mut start_play, mut take_now, mut clear_part, mut play_song) = (false, false, false, None);
+        let mut cue_text = self.dj_time.clone();
+
+        egui::ScrollArea::vertical().id_source("dj").auto_shrink(false).show(ui, |ui| {
+            let art_tex = self.texture(ctx, art);
+            ui.horizontal(|ui| {
+                let size = egui::vec2(96.0, 96.0);
+                match &art_tex {
+                    Some(t) => { ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), size)).rounding(12.0)); }
+                    None => { ui.add_sized(size, egui::Button::new(egui::RichText::new("♪").size(28.0)).rounding(12.0)); }
+                }
+                ui.add_space(10.0);
+                ui.vertical(|ui| {
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new("DJ MODE").font(ui::strong(11.0)).color(ui.visuals().weak_text_color()).extra_letter_spacing(1.0));
+                    ui.label(egui::RichText::new(&name).font(ui::strong(26.0)).color(ui.visuals().strong_text_color()));
+                    let by = if artist.is_empty() { "Unknown artist".to_string() } else { artist.clone() };
+                    ui.label(egui::RichText::new(by).color(ui.visuals().weak_text_color()));
+                    if !playing {
+                        ui.label(egui::RichText::new("Press Play, or pick a song under All songs.").size(12.5).color(ui.visuals().weak_text_color()));
+                    }
+                });
+            });
+            ui.add_space(12.0);
+
+            // the timeline: one line per timestamp, the repeating part drawn behind them
+            let width = ui.available_width();
+            let (lane, hit) = ui.allocate_exact_size(egui::vec2(width, 96.0), egui::Sense::click());
+            let now_at = if playing { self.heard() } else { 0.0 };
+            dj_lane(ui, lane, total, &self.cues.get(&key).cloned().unwrap_or_default(), self.dj_part(), now_at);
+            if hit.clicked() {
+                if let Some(pos) = hit.interact_pointer_pos() {
+                    jump = Some(((pos.x - lane.left()) / lane.width()).clamp(0.0, 1.0) * total);
+                }
+            }
+
+            ui.horizontal(|ui| {
+                if ui::pill(ui, Some(Icon::Play), if playing { "Play from the playhead" } else { "Play" }, true).clicked() { start_play = true; }
+                ui.label(egui::RichText::new(clock(now_at)).font(ui::strong(15.0)).color(ui.visuals().strong_text_color()));
+                ui.label(egui::RichText::new(format!("of {}", clock(total))).color(ui.visuals().weak_text_color()));
+                if self.dj_part().is_some() {
+                    let on = self.dj_marked().is_some();
+                    if ui.add(egui::Button::new(if on { "Repeat: on" } else { "Repeat: off" }).selected(on)).on_hover_text("Play A to B again and again").clicked() { self.dj_on = !on; }
+                    if ui::icon_button(ui, Icon::Close, 26.0, false).on_hover_text("Clear A and B").clicked() { clear_part = true; }
+                }
+            });
+            ui.add_space(10.0);
+
+            // A and B, typed or marked where the song is
+            egui::Frame::none().fill(ui.visuals().faint_bg_color).rounding(12.0).inner_margin(egui::Margin::symmetric(12.0, 10.0)).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Repeating part").font(ui::strong(14.0)).color(ui.visuals().strong_text_color()));
+                    if self.dj_part().is_some() {
+                        let (a, b) = self.dj_part().unwrap();
+                        ui.label(egui::RichText::new(format!("{}  to  {}  ·  {:.1} s", clock(a), clock(b), b - a)).color(ui.visuals().weak_text_color()));
+                    } else {
+                        ui.label(egui::RichText::new("Mark A and B where the part starts and ends.").color(ui.visuals().weak_text_color()));
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("A");
+                    if ui.add(egui::TextEdit::singleline(&mut self.dj_a_text).id(egui::Id::new("dj_a")).hint_text("0:00.0").desired_width(76.0)).changed() {
+                        self.dj_a = stamp(&self.dj_a_text);
+                    }
+                    if ui::pill(ui, None, "Mark A here", false).on_hover_text("Where the part starts, at the playhead").clicked() { mark_a = true; }
+                    ui.add_space(10.0);
+                    ui.label("B");
+                    if ui.add(egui::TextEdit::singleline(&mut self.dj_b_text).id(egui::Id::new("dj_b")).hint_text("0:00.0").desired_width(76.0)).changed() {
+                        self.dj_b = stamp(&self.dj_b_text);
+                    }
+                    if ui::pill(ui, None, "Mark B here", false).on_hover_text("Where the part ends, at the playhead").clicked() { mark_b = true; }
+                });
+            });
+            ui.add_space(10.0);
+
+            // a timestamp, typed or taken from the playhead
+            egui::Frame::none().fill(ui.visuals().faint_bg_color).rounding(12.0).inner_margin(egui::Margin::symmetric(12.0, 10.0)).show(ui, |ui| {
+                ui.label(egui::RichText::new("Add a timestamp").font(ui::strong(14.0)).color(ui.visuals().strong_text_color()));
+                ui.horizontal(|ui| {
+                    let field = egui::TextEdit::singleline(&mut cue_text).id(egui::Id::new("dj_time")).hint_text("1:24.5, or empty for now").desired_width(190.0);
+                    let response = ui.add(field);
+                    let entered = response.lost_focus() && ui.input(|k| k.key_pressed(egui::Key::Enter));
+                    if ui::pill(ui, Some(Icon::Plus), "Add", true).clicked() || entered { use_time = Some(cue_text.clone()); }
+                    if ui::pill(ui, Some(Icon::Clock), "Now", false).on_hover_text("Put where the song is now in the box").clicked() { take_now = true; }
+                    if let Some(s) = stamp(&cue_text) { ui.label(egui::RichText::new(&clock(s)).color(ui.visuals().weak_text_color())); }
+                });
+                ui.label(egui::RichText::new("A timestamp is a place worth finding again: a chorus, a drop, a line. Click it on the left to jump there.").size(12.5).color(ui.visuals().weak_text_color()));
+            });
+            ui.add_space(12.0);
+
+            let cues = self.cues.get(&key).cloned().unwrap_or_default();
+            let loops = self.loops.get(&key).cloned().unwrap_or_default();
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(if cues.is_empty() { "No timestamps yet".to_string() } else { format!("Timestamps  {}", cues.len()) }).font(ui::strong(16.0)).color(ui.visuals().strong_text_color()));
+                ui.label(egui::RichText::new(if loops.is_empty() { "No repeating parts yet".to_string() } else { format!("Repeating parts  {}", loops.len()) }).font(ui::strong(16.0)).color(ui.visuals().strong_text_color()));
+            });
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width((width * 0.5 - 12.0).max(160.0));
+                    for at in &cues {
+                        ui.horizontal(|ui| {
+                            if ui.add(egui::Button::new(egui::RichText::new(clock(*at)).font(ui::strong(13.5))).frame(false)).on_hover_text("Play from here").clicked() { jump = Some(*at); }
+                            if ui::icon_button(ui, Icon::Close, 22.0, false).on_hover_text("Remove this timestamp").clicked() { remove_cue = Some(*at); }
+                        });
+                    }
+                });
+                ui.vertical(|ui| {
+                    ui.set_width((width * 0.5 - 12.0).max(160.0));
+                    for part in &loops {
+                        ui.horizontal(|ui| {
+                            let label = format!("{} to {}  ·  {:.1} s", clock(part.0), clock(part.1), part.1 - part.0);
+                            if ui::pill(ui, Some(Icon::Repeat), &label, false).on_hover_text("Play this part on repeat").clicked() { use_part = Some(*part); }
+                            if ui::icon_button(ui, Icon::Close, 22.0, false).on_hover_text("Remove this part").clicked() { remove_part = Some(*part); }
+                        });
+                    }
+                });
+            });
+            ui.add_space(16.0);
+            // the songs already prepped, so a set can be played from this page
+            let marked: Vec<usize> = (0..self.songs.len())
+                .filter(|&n| self.cues.contains_key(&self.songs[n].key) || self.loops.contains_key(&self.songs[n].key))
+                .collect();
+            if !marked.is_empty() {
+                ui.label(egui::RichText::new("Marked songs").font(ui::strong(18.0)).color(ui.visuals().strong_text_color()));
+                ui.add_space(2.0);
+                for n in marked {
+                    let song_key = self.songs[n].key.clone();
+                    let cues = self.cues.get(&song_key).map_or(0, Vec::len);
+                    let parts = self.loops.get(&song_key).map_or(0, Vec::len);
+                    let counts = match (cues, parts) {
+                        (0, p) => format!("{p} part{}", if p == 1 { "" } else { "s" }),
+                        (c, 0) => format!("{c} timestamp{}", if c == 1 { "" } else { "s" }),
+                        (c, p) => format!("{c} timestamp{}, {p} part{}", if c == 1 { "" } else { "s" }, if p == 1 { "" } else { "s" }),
+                    };
+                    let label = format!("{}  ·  {}", self.songs[n].name, counts);
+                    let here = self.now == Some(n);
+                    if ui.selectable_label(here, label).on_hover_text("Play this song from the top").clicked() { play_song = Some(n); }
+                }
+            }
+            ui.add_space(14.0);
+            ui.label(egui::RichText::new("All songs").font(ui::strong(18.0)).color(ui.visuals().strong_text_color()));
+            ui.add_space(2.0);
+            let list = self.visible();
+            self.song_rows_inline(ui, ctx, list);
+        });
+
+        // the page draws nothing itself: what its buttons were asked to do happens here
+        let acted = mark_a || mark_b || clear_part || use_time.is_some() || jump.is_some() || start_play || take_now
+            || remove_cue.is_some() || use_part.is_some() || remove_part.is_some() || play_song.is_some();
+        self.dj_time = cue_text;
+        if clear_part { self.dj_a = None; self.dj_b = None; self.dj_on = false; self.dj_a_text.clear(); self.dj_b_text.clear(); }
+        if start_play { self.dj_play(if playing { self.heard() } else { 0.0 }); }
+        if take_now { self.dj_time = clock(self.dj_spot()); }
+        if mark_a { self.dj_set_a(); }
+        if mark_b { self.dj_set_b(); }
+        if let Some(at) = use_time.take() { self.dj_time = at; self.dj_add(); }
+        if let Some(at) = jump { self.dj_jump(at); }
+        if let Some(at) = remove_cue { self.dj_remove_cue(i, at); }
+        if let Some(part) = use_part { self.dj_play_part(i, part); }
+        if let Some(part) = remove_part { self.dj_remove_part(i, part); }
+        if let Some(n) = play_song { self.queue = self.visible(); self.play(n); }
+        if acted { ui.ctx().request_repaint(); }
     }
 
     // the podcasts page: the mark the sidebar carries, and the episodes it stands for
@@ -4545,6 +4981,10 @@ impl App {
                 self.visualizer_page(ui);
                 return;
             }
+            if self.view == View::Dj {
+                self.dj_page(ui, ctx);
+                return;
+            }
             if self.view == View::Watch {
                 let ask = match self.video.as_mut() {
                     Some(v) => v.view(ui, video::Place::Inline, false),
@@ -4705,6 +5145,44 @@ impl App {
             self.song_rows(ui, ctx, list);
         }
     }
+}
+
+// the song's timeline: the repeating part behind, the timestamps as marks, and the playhead
+fn dj_lane(ui: &mut egui::Ui, rect: egui::Rect, total: f32, cues: &[f32], part: Option<(f32, f32)>, now: f32) {
+    let at = |seconds: f32| rect.left() + rect.width() * (seconds / total.max(0.1)).clamp(0.0, 1.0);
+    let v = ui.visuals();
+    let accent = v.selection.bg_fill;
+    let rail = rect.center().y + 6.0;
+    let painter = ui.painter();
+    painter.rect_filled(egui::Rect::from_min_max(egui::pos2(rect.left(), rail - 3.0), egui::pos2(rect.right(), rail + 3.0)), 3.0, v.widgets.inactive.bg_fill);
+    if let Some((a, b)) = part {
+        let band = egui::Rect::from_min_max(egui::pos2(at(a), rail - 7.0), egui::pos2(at(b), rail + 7.0));
+        painter.rect_filled(band, 6.0, accent.gamma_multiply(0.35));
+        for seconds in [a, b] {
+            painter.line_segment([egui::pos2(at(seconds), rail - 16.0), egui::pos2(at(seconds), rail + 16.0)], egui::Stroke::new(1.6_f32, accent));
+        }
+    }
+    let mut last_x = f32::NEG_INFINITY;
+    for cue in cues {
+        let x = at(*cue);
+        painter.line_segment([egui::pos2(x, rail - 10.0), egui::pos2(x, rail + 10.0)], egui::Stroke::new(1.2_f32, v.weak_text_color()));
+        if x - last_x > 46.0 {
+            let label = painter.layout_no_wrap(clock(*cue), egui::FontId::proportional(11.0), v.weak_text_color());
+            let lx = (x - label.size().x / 2.0).clamp(rect.left(), rect.right() - label.size().x);
+            painter.galley(egui::pos2(lx, rail - 14.0 - label.size().y), label, v.weak_text_color());
+            last_x = x;
+        }
+    }
+    let step = if total > 300.0 { 60.0 } else if total > 120.0 { 30.0 } else { 10.0 };
+    let mut mark = 0.0;
+    while mark < total {
+        let x = at(mark);
+        painter.line_segment([egui::pos2(x, rail + 5.0), egui::pos2(x, rail + 9.0)], egui::Stroke::new(1.0_f32, v.widgets.inactive.bg_fill));
+        mark += step;
+    }
+    let x = at(now);
+    painter.line_segment([egui::pos2(x, rail - 18.0), egui::pos2(x, rail + 18.0)], egui::Stroke::new(1.4_f32, accent));
+    painter.circle_filled(egui::pos2(x, rail), 5.0, accent);
 }
 
 fn app_icon() -> egui::IconData {
@@ -4879,6 +5357,110 @@ mod tests {
         // a place outside the list leaves the order as it was
         assert_eq!(moved_name(&names, 0, 5), names);
         assert_eq!(moved_name(&names, 1, 1), names);
+    }
+
+    #[test]
+    fn a_time_is_read_back_the_way_it_was_written() {
+        // a timestamp is written with tenths, and read back from what people type
+        assert_eq!(clock(0.0), "0:00.0");
+        assert_eq!(clock(83.46), "1:23.5");
+        assert_eq!(clock(3725.0), "62:05.0");
+        assert_eq!(stamp("1:23.5"), Some(83.5));
+        assert_eq!(stamp("1:23"), Some(83.0));
+        assert_eq!(stamp("83"), Some(83.0));
+        assert_eq!(stamp(" 0:07 "), Some(7.0));
+        // a typed time that means nothing is not a moment in a song
+        assert_eq!(stamp(""), None);
+        assert_eq!(stamp("1:2:3:4"), None);
+        assert_eq!(stamp("chorus"), None);
+        assert_eq!(stamp("-3"), None);
+        assert_eq!(stamp("1:"), None);
+    }
+
+    #[test]
+    fn a_repeating_part_is_the_same_part_from_either_end() {
+        // B marked before A is the same part, and a part of no length repeats nothing
+        assert_eq!(repeat_span(true, Some(70.0), Some(20.0)), Some((20.0, 70.0)));
+        assert_eq!(repeat_span(true, Some(20.0), None), None);
+        assert_eq!(repeat_span(false, Some(20.0), Some(70.0)), None);
+        assert_eq!(repeat_span(true, Some(70.0), Some(70.05)), None);
+    }
+
+    #[test]
+    fn timestamps_and_parts_come_back_from_the_card_in_order() {
+        // what is written to cues.txt and loops.txt is what loads from them
+        let mut cues: HashMap<String, Vec<f32>> = HashMap::new();
+        cues.insert("b/Two.mp3".into(), vec![95.5, 12.25]);
+        cues.insert("a/One.mp3".into(), vec![7.0]);
+        let text = cues_text(&cues);
+        assert_eq!(text.lines().count(), 3);
+        let back = cues_from(&text);
+        assert_eq!(back["a/One.mp3"], vec![7.0]);
+        assert_eq!(back["b/Two.mp3"], vec![12.25, 95.5]);
+        // a line that isn't a place in a song is left out rather than taking the file down with it
+        assert!(cues_from("a/One.mp3\tnonsense\nnot a line\n").is_empty());
+
+        let mut loops: HashMap<String, Vec<(f32, f32)>> = HashMap::new();
+        loops.insert("a/One.mp3".into(), vec![(30.0, 60.0), (5.0, 9.5)]);
+        let back = loops_from(&loops_text(&loops));
+        assert_eq!(back["a/One.mp3"], vec![(5.0, 9.5), (30.0, 60.0)]);
+        // a part that starts and ends in the same place is not kept
+        assert!(loops_from("a/One.mp3\t4\t4\n").is_empty());
+    }
+
+    #[test]
+    fn the_dj_lane_draws_a_song_with_timestamps_and_a_part() {
+        // the timeline is painted by hand, so it gets a frame of its own to show it doesn't
+        // choke on a song of no known length or on marks at both ends
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 200.0));
+        let mut frames = 0;
+        for (total, cues, part, now) in [
+            (215.0, vec![12.5, 60.0, 190.0], Some((30.0, 75.5)), 42.0),
+            (0.0, vec![], None, 0.0),
+            (600.0, vec![0.0, 600.0], Some((0.0, 600.0)), 600.0),
+        ] {
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(540.0, 96.0), egui::Sense::click());
+                    dj_lane(ui, rect, total, &cues, part, now);
+                    frames += 1;
+                });
+            });
+        }
+        assert_eq!(frames, 3);
+    }
+
+    #[test]
+    fn the_dj_page_draws_without_a_song_playing() {
+        // the page has to draw with nothing playing, a song that has never played and no marks at
+        // all, since that is what it is opened to the first time. The fonts the app installs
+        // (the semibold family) have to be there first, as they are in main()
+        let mut app = App::new();
+        app.songs = vec![song("Chorus", "Some Body", &["Some Body"])];
+        app.songs[0].key = "Chorus.mp3".into();
+        app.songs[0].path = std::path::PathBuf::from("/nowhere/Chorus.mp3");
+        app.view = View::Dj;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(ui::font_definitions());
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 800.0));
+        let mut drawn = 0;
+        for _ in 0..2 {
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.dj_page(ui, ctx));
+                drawn += 1;
+            });
+        }
+        assert_eq!(drawn, 2);
+        assert_eq!(app.now, None);
+        // and with a part marked and no sink, nothing repeats and nothing is asked of the sound
+        app.dj_a = Some(20.0);
+        app.dj_b = Some(40.0);
+        app.dj_on = true;
+        app.dj_loop();
+        assert!(app.dj_marked().is_some());
     }
 
     // the arrow in a menu opens what it holds when it is clicked; a pointer on its way down the

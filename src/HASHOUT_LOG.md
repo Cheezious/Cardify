@@ -445,3 +445,19 @@ So the three are no longer submenus. `ui::menu_row` draws the row the menu items
 
 The three lists keep what they had: the album field, the album names and the pictures are the same code, moved from a submenu closure into a body. The click that picks one still closes the whole menu, so the choice lands as it did before, and the test `an_arrow_opens_on_a_click_and_never_on_the_pointer_passing_over_it` holds the hover rule in place headlessly, with egui's own context and no window.
 
+## src/main.rs, DJ mode
+
+### View::Dj, dj_page, dj_lane, dj_loop, jump_to, cues.txt and loops.txt
+- refers-to: src/main.rs :: View::Dj, dj_page, dj_lane, dj_loop, dj_marked, dj_part, dj_song, dj_spot, dj_bind, dj_set_a, dj_set_b, dj_play, dj_jump, dj_add, dj_remove_cue, dj_play_part, dj_remove_part, dj_repaint, jump_to, clock, stamp, repeat_span, cues_from, cues_text, loops_from, loops_text; src/ui.rs :: Icon::Dj; src/chrome.rs :: Page::Dj
+- kind: rationale
+- logged: v0.2.4 · 25 December 2026
+
+DJ mode is a page, not a window, because its marks belong to one song and are saved with it: `cues.txt` ("key<tab>seconds") and `loops.txt` ("key<tab>from<tab>to") are new sections of `cardify.txt`, so a card from any version still opens, and an older Cardify keeps unknown sections as it writes.
+
+The timeline is painted by hand (`dj_lane`) rather than being an egui Slider: it carries the timestamps as marks with their times, the A to B part as a band behind them, and ten, thirty or sixty second ticks, and is still one click sense for jumping. A repeating part is not a second decoder: `dj_loop` runs at the top of `update`, and once `heard()` reaches B the same sink is asked to seek to A, the way the progress bar asks it to seek. `dj_repaint` asks for a frame every 25 ms while a part repeats, so the jump lands within a few hundredths of a second, and every 100 ms on the page so the playhead moves. A seek from the buttons, the keys or the progress bar goes through `jump_to`, which turns the repeat off if the landing place is outside A to B, so a repeat never pulls a listener back from somewhere they meant to be; the timeline and the timestamps go through `dj_jump`, which does the same. Pausing, the lookup bar's thumb hold (`scrub`) and an empty sink all hold the repeat, so the loop only ever moves a song that is actually playing.
+
+A and B belong to one song: `dj_bind` drops them when another song starts (in `play`, and at the top of `dj_page`), so marks never leak onto the next track, but they survive a pause, a Stop and a Play of the same song, which is what a DJ does. The text boxes for A and B are `dj_a_text` and `dj_b_text` rather than fields that redraw from the numbers every frame: typing "1:23" one key at a time must not be rewritten into "0:01.0" after the first key. Marking A where the playhead is fills the box with the clock text; typing into the box sets the mark as soon as the text means a time. `dj_spot` is the playhead while a sink exists and the song's start when it does not, so the buttons do something sensible on the page when nothing plays.
+
+`repeat_span` is the one place that says a part exists: both ends, a difference of more than a tenth of a second, and in order either way round, so the checks in `dj_set_b`, `dj_part`, `dj_marked`, the page and the tests read the same rule. `dj_len` remembers the length read from a file that is not playing, so the page asks lofty once per song instead of every frame. The tests `a_time_is_read_back_the_way_it_was_written`, `a_repeating_part_is_the_same_part_from_either_end`, `timestamps_and_parts_come_back_from_the_card_in_order`, `the_dj_lane_draws_a_song_with_timestamps_and_a_part` and `the_dj_page_draws_without_a_song_playing` hold the reading, the writing and the drawing down without a window. The last one installs `ui::font_definitions()` first, because `ui::strong` asks for the semibold family `main()` binds.
+
+

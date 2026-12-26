@@ -86,7 +86,7 @@
 <table>
   <tr>
     <td width="33%" valign="top"><h4>Library</h4>Home · Made For You · Liked songs · Recently played · Recent albums · Most played · Albums · Artists · Music videos · folders on the card · Wrapped by year · playlists with pictures · ratings (Explicit, Mild, Clean, Instrumental) and genres · search</td>
-    <td width="33%" valign="top"><h4>Playback</h4>Shuffle · repeat · 0.25x to 5x speed · 5 second skips, held to scan · number keys jump through the song · media keys on macOS, Windows and Linux · music videos in the app, in a window, picture in picture, full screen or sound only · the visualizers, likewise · the mini player</td>
+    <td width="33%" valign="top"><h4>Playback</h4>Shuffle · repeat · 0.25x to 5x speed · 5 second skips, held to scan · number keys jump through the song · DJ mode with timestamps and repeating parts · media keys on macOS, Windows and Linux · music videos in the app, in a window, picture in picture, full screen or sound only · the visualizers, likewise · the mini player</td>
     <td width="33%" valign="top"><h4>Look</h4>Studio (default), Liquid Glass (Apple's own glass on macOS 26 and later), Aurora, Ember, Mono, Spotify, Dark, Light, Midnight, Forest, Rose and Custom · nine accent swatches or any colour · glass, blur and dim in every theme · Carousel or Row on Home · your own play and pause icons · zoom with Cmd or Ctrl and plus or minus</td>
   </tr>
 </table>
@@ -102,6 +102,15 @@ On the Visualizer page, press **+**:
 - **Paste or write a shader** opens an editor that runs the code as you type and shows what is wrong with it. Shadertoy code works as pasted: `iChannel0` is the song, laid out as Shadertoy lays out sound, and `iTime`, `iResolution`, `iTimeDelta` and `iFrame` are set. A shader made of several Shadertoy buffers, or one that needs its textures, does not. Cardify's own inputs are listed in [`assets/visualizers/README.md`](assets/visualizers/README.md).
 
 They are kept in `.cardify-visualizers` in your home folder, one file each, and pictures you add are copied into it. To share a shader, or a look that uses no pictures, send its file. Someone else's shader is a program for the graphics card: it cannot read your files, but a badly written one can make the picture stutter or freeze.
+
+## DJ mode
+
+The DJ mode page, in the sidebar under Discover (or View > DJ Mode, Cmd or Ctrl+Shift+D), is a timeline of the song that is playing:
+
+- **Timestamps.** Type a time like `1:24.5` and press Add, or press Now to take where the song is, then Add. Each timestamp can be clicked to jump there, and the times are drawn on the timeline. They are saved with the song on the card, so they are there next time.
+- **Repeating parts.** Play to the place a part starts and press Mark A here, then press Mark B here where it ends. Repeat plays A to B again and again until it is turned off or you jump somewhere outside the part. Parts are saved per song; click one in the list to play it on repeat. A and B can also be typed into their boxes.
+
+Click the timeline to jump. Space still plays and pauses, the arrow keys skip, and the speed slider in the player bar works with all of it.
 
 ## Music videos and FFmpeg
 
