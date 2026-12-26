@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.5
 
 ### New
 - DJ mode, on its own page in Discover (Cmd or Ctrl+Shift+D, or View > DJ Mode): a timeline of the song you are playing, with timestamps on it. Type a time like `1:24.5` and press Add, or press Now to take where the song is; click a timestamp to jump there. The timestamps are kept on the card, in `cues.txt` inside `cardify.txt`.

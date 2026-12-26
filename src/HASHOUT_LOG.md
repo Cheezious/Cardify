@@ -450,7 +450,7 @@ The three lists keep what they had: the album field, the album names and the pic
 ### View::Dj, dj_page, dj_lane, dj_loop, jump_to, cues.txt and loops.txt
 - refers-to: src/main.rs :: View::Dj, dj_page, dj_lane, dj_loop, dj_marked, dj_part, dj_song, dj_spot, dj_bind, dj_set_a, dj_set_b, dj_play, dj_jump, dj_add, dj_remove_cue, dj_play_part, dj_remove_part, dj_repaint, jump_to, clock, stamp, repeat_span, cues_from, cues_text, loops_from, loops_text; src/ui.rs :: Icon::Dj; src/chrome.rs :: Page::Dj
 - kind: rationale
-- logged: v0.2.4 · 25 December 2026
+- logged: v0.2.5 · 25 December 2026
 
 DJ mode is a page, not a window, because its marks belong to one song and are saved with it: `cues.txt` ("key<tab>seconds") and `loops.txt` ("key<tab>from<tab>to") are new sections of `cardify.txt`, so a card from any version still opens, and an older Cardify keeps unknown sections as it writes.
 
