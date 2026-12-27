@@ -34,8 +34,10 @@ Cardify-*.zip
 Cardify-*-windows-x64/
 # the LGPL ffmpeg build and the packages from build_app
 dist/
-# Android signing keys never go in the repository
+# Android signing keys stay out of the repository, except the one release key Cardify signs
+# every APK with, so Android installs updates over the version before
 *.keystore
 *.jks
+!android/cardify-release.keystore
 # the log build.sh leaves behind
 build-log.txt

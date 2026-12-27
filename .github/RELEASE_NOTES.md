@@ -1,6 +1,10 @@
 Cardify plays the music on a music card (the kind with a microSD card in it), or any music folder.
 
-**What's new in 0.2.6**
+**What's new in 0.2.7**
+
+- **Android updates install over the last version.** Every Android APK used to be signed with a key made for that build only, so Android would not install one over another. Every build now uses the same Cardify release key, and from this version on each new APK updates the one before it. If 0.2.6 or earlier is on the phone, uninstall it once before installing this one.
+
+**What was in 0.2.6**
 
 - **Cards in the sidebar.** Any number of memory cards and music folders are listed under Cards. Click one to open it, right-click it for Open or Remove from the list (the music stays where it is), and Add a card or folder... adds another. The list is saved in `.card-player-card` in your home folder.
 - **Headset Next and Previous change the song** instead of skipping 5 seconds. Rewind and fast forward still skip 5 seconds, and a position sent by the system (MPRIS on Linux, the Windows media controls) jumps there.
@@ -33,13 +37,13 @@ Cardify plays the music on a music card (the kind with a microSD card in it), or
 
 | Your computer | File |
 | --- | --- |
-| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.6-macos-arm64.dmg` |
-| Windows PC | `Cardify_0.2.6_x64-setup.exe` (or the `.msi`) |
-| Windows PC, nothing installed | `Cardify-0.2.6-windows-x64-portable.zip` |
-| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.6_amd64.deb` |
-| Linux PC (most others) | `cardify_0.2.6_x86_64.AppImage` |
-| Linux PC, nothing installed | `Cardify-0.2.6-linux-x64.tar.gz` |
-| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.6-android.apk` |
+| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.7-macos-arm64.dmg` |
+| Windows PC | `Cardify_0.2.7_x64-setup.exe` (or the `.msi`) |
+| Windows PC, nothing installed | `Cardify-0.2.7-windows-x64-portable.zip` |
+| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.7_amd64.deb` |
+| Linux PC (most others) | `cardify_0.2.7_x86_64.AppImage` |
+| Linux PC, nothing installed | `Cardify-0.2.7-linux-x64.tar.gz` |
+| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.7-android.apk` |
 
 **The first time on a Mac.** Cardify is signed ad hoc, not by Apple, so macOS may say it "can't be opened" or "is damaged". After dragging it to Applications, paste this into Terminal once:
 
@@ -51,7 +55,7 @@ Or right-click the app, choose **Open**, then **Open** again (macOS 15 and later
 
 **The first time on Windows.** SmartScreen may say "Windows protected your PC": choose **More info**, then **Run anyway**.
 
-**The first time on Android.** Open the APK on the phone; Android asks to allow installing from your browser or Files app, then installs it. Allow Cardify to read music and audio when it asks.
+**The first time on Android.** Open the APK on the phone; Android asks to allow installing from your browser or Files app, then installs it. Allow Cardify to read music and audio when it asks. If Cardify 0.2.6 or earlier is already installed, uninstall it once before installing this version; after this version, new APKs install over the old one.
 
 **FFmpeg.** Music videos are played by FFmpeg, built LGPL-2.1-or-later from the source attached here (`ffmpeg-<version>.tar.xz`), with its licence in `FFmpeg-LGPL-2.1.txt` and beside the programs in every package. `SHA256SUMS.txt` lists every file's checksum.
 

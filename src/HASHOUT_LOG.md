@@ -522,3 +522,26 @@ edit leaves) and duplicates dropped, spaces trimmed, an old single-path file yie
 - logged: v0.2.6 · 26 December 2026
 
 `handle_media_keys` now matches `MediaControlEvent::SetPosition(MediaPosition(pos))`. Android does not build real souvlaki; `src/android.rs` provides a stand-in module of the same shape, so it gained `MediaPosition(pub Duration)` and the `SetPosition` variant. The 0.2.6 release run failed at the Android package build (`unresolved import souvlaki::MediaPosition`) until the stand-in had them.
+
+## .github/workflows/build.yml · the Android signing key
+
+### the signing key step and android/cardify-release.keystore
+- refers-to: .github/workflows/build.yml :: The signing key; android/cardify-release.keystore; .gitignore
+- kind: rationale
+- logged: v0.2.7 · 27 December 2026
+
+Android refused to install Cardify 0.2.6 over 0.2.5. The cause was the key, not the version:
+without the repository secrets `ANDROID_KEYSTORE_B64` and `ANDROID_KEYSTORE_PASSWORD` the
+workflow made a fresh keystore with `keytool -genkeypair` on every run, so each release APK was
+signed by a different certificate (0.2.5 had SHA-256 57:9D:E8:09:..., 0.2.6 had CA:6A:65:45:...),
+while the manifest's versionCode rose as it should (16777733 to 16777734). Android's package
+installer only accepts an update signed by the same key, so it failed with
+INSTALL_FAILED_UPDATE_INCOMPATIBLE.
+
+One release key now lives at `android/cardify-release.keystore` (alias `cardify`, password in the
+workflow step, certificate SHA-256 2E:4B:81:57:CC:50:66:7B:77:1B:2F:FD:58:D3:A6:BA:BF:3F:BE:F6:59:3C:81:BA:44:A5:4E:95:04:86:A2:FF,
+valid to 2054), made with `openssl req -x509` and `openssl pkcs12 -export` because this Mac has no
+Java runtime. `.gitignore` keeps ignoring `*.keystore` and `*.jks` but lets that one file in. The
+workflow still prefers the repository secrets when they are set; otherwise it signs with the
+saved key, so every build after this one installs over the last. The 0.2.6 and earlier APKs were
+signed with keys that were thrown away, so one uninstall is needed to get onto 0.2.7.

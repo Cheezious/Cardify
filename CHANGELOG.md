@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.7
+
+### Fixed
+- Android updates install over the last version. Every APK used to be signed with a new key made for that build, so Android refused to install one over another; every build now uses the same release key, kept in `android/cardify-release.keystore`. Cardify 0.2.6 and earlier have to be uninstalled once, because the key they were signed with is gone.
+
 ## 0.2.6
 
 ### New

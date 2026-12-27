@@ -124,8 +124,8 @@ jobs:
       - run: cargo install cargo-apk --locked
       - name: The Android platform and build tools
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null
-      # a release key from the repository's secrets when there is one, so each build installs over the last;
-      # otherwise a key made for this run only
+      # the release key from the repository's secrets when there is one, otherwise the saved
+      # key in android/, so every APK is signed alike and each build installs over the last
       - name: The signing key
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
@@ -134,13 +134,11 @@ jobs:
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/cardify.keystore"
             echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "CARGO_APK_RELEASE_KEYSTORE=$RUNNER_TEMP/cardify.keystore" >> "$GITHUB_ENV"
           else
-            pass="$(openssl rand -hex 16)"
-            keytool -genkeypair -keystore "$RUNNER_TEMP/cardify.keystore" -alias cardify -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "$pass" -keypass "$pass" -dname "CN=Cardify" > /dev/null 2>&1
-            echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$pass" >> "$GITHUB_ENV"
+            echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=b2d07ec05e9696008cf6304557e9466a" >> "$GITHUB_ENV"
+            echo "CARGO_APK_RELEASE_KEYSTORE=$GITHUB_WORKSPACE/android/cardify-release.keystore" >> "$GITHUB_ENV"
           fi
-          echo "CARGO_APK_RELEASE_KEYSTORE=$RUNNER_TEMP/cardify.keystore" >> "$GITHUB_ENV"
       - name: Build the APK
         working-directory: android
         run: |

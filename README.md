@@ -142,20 +142,20 @@ Settings has four tabs: Appearance (theme, accent, background, glass), Spotify, 
 
 | Your computer | File | What it is |
 | --- | --- | --- |
-| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.0-macos-arm64.dmg` | Disk image. Open it and drag Cardify to Applications. |
-| Windows PC | `Cardify_0.2.0_x64-setup.exe` | Installer. The one most people on Windows want. |
-| Windows PC | `Cardify_0.2.0_x64_en-US.msi` | The same app as an MSI, for installing on many PCs. |
-| Windows PC | `Cardify-0.2.0-windows-x64-portable.zip` | Portable: unzip anywhere, even a USB stick, and run `cardify.exe`. Nothing is installed. |
-| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.0_amd64.deb` | Package. |
-| Linux PC (most others) | `cardify_0.2.0_x86_64.AppImage` | One file: mark it executable and open it. |
-| Linux PC | `Cardify-0.2.0-linux-x64.tar.gz` | Portable: run `./cardify`, or `./install.sh` to add it to your menu. |
-| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.0-android.apk` | Open it on the phone to install it. |
+| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.7-macos-arm64.dmg` | Disk image. Open it and drag Cardify to Applications. |
+| Windows PC | `Cardify_0.2.7_x64-setup.exe` | Installer. The one most people on Windows want. |
+| Windows PC | `Cardify_0.2.7_x64_en-US.msi` | The same app as an MSI, for installing on many PCs. |
+| Windows PC | `Cardify-0.2.7-windows-x64-portable.zip` | Portable: unzip anywhere, even a USB stick, and run `cardify.exe`. Nothing is installed. |
+| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.7_amd64.deb` | Package. |
+| Linux PC (most others) | `cardify_0.2.7_x86_64.AppImage` | One file: mark it executable and open it. |
+| Linux PC | `Cardify-0.2.7-linux-x64.tar.gz` | Portable: run `./cardify`, or `./install.sh` to add it to your menu. |
+| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.7-android.apk` | Open it on the phone to install it. |
 
 All of them are on the [releases page](../../releases/latest), with the FFmpeg source and `SHA256SUMS.txt` beside them. Every CI run also keeps a fresh set under its Artifacts.
 
 ### The first time on Android
 
-The APK is not from the Play Store, so Android asks you to allow installing from the app you opened it with (the browser or Files): allow it, then install. When Cardify asks for access to music and audio, allow it. **Open card** lists the phone's storage and any memory card; open the folder your music is in. On Android 0.2.0 plays songs, playlists, the visualizer and every theme; music videos, file pickers for pictures and media keys are desktop only for now, and playlists and likes are kept on the phone when the card cannot be written to.
+The APK is not from the Play Store, so Android asks you to allow installing from the app you opened it with (the browser or Files): allow it, then install. When Cardify asks for access to music and audio, allow it. **Open card** lists the phone's storage and any memory card; open the folder your music is in. On Android 0.2.7 plays songs, playlists, the visualizer and every theme; music videos, file pickers for pictures and media keys are desktop only for now, and playlists and likes are kept on the phone when the card cannot be written to. If Cardify 0.2.6 or earlier is installed, uninstall it once before installing 0.2.7; after that, new versions install over the old one.
 
 ### The first time on a Mac
 
