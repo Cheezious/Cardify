@@ -15,7 +15,7 @@ use ui::Icon;
 use eframe::egui;
 use lofty::prelude::*;
 use chrono::Datelike;
-use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, PlatformConfig};
+use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig};
 use std::sync::mpsc;
 use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -647,9 +647,33 @@ fn card_migrate(root: &Path) {
     }
 }
 
-// remembers which card you picked, so it opens by itself next time
+// remembers which cards you have added, so the list is there next time. One path per line: the
+// first is the card open now, the rest the others listed under Cards
 fn card_file() -> PathBuf {
     home().join(".card-player-card")
+}
+
+fn cards_from(text: &str) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let path = PathBuf::from(line);
+        if !paths.contains(&path) { paths.push(path); }
+    }
+    paths
+}
+
+fn load_cards() -> Vec<PathBuf> { cards_from(&fs::read_to_string(card_file()).unwrap_or_default()) }
+
+fn cards_text(paths: &[PathBuf]) -> String {
+    paths.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\n")
+}
+
+fn save_cards(paths: &[PathBuf]) { let _ = fs::write(card_file(), cards_text(paths)); }
+
+fn load_card_file() -> PathBuf {
+    let text = fs::read_to_string(card_file()).unwrap_or_default();
+    let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_string();
+    PathBuf::from(first)
 }
 
 // the Spotify sign-in is yours, not the card's, so it is kept on this Mac
@@ -1045,6 +1069,8 @@ struct App {
     card_sig: Option<u64>,
     pending_sig: Option<u64>,
     new_on_card: bool,
+    // the cards and folders you have added, the open one first, kept in .card-player-card one path a line
+    card_list: Vec<PathBuf>,
 }
 
 impl App {
@@ -1053,13 +1079,15 @@ impl App {
             Ok((stream, handle)) => (Some(stream), Some(handle)),
             Err(_) => (None, None),
         };
-        let card = PathBuf::from(fs::read_to_string(card_file()).unwrap_or_default().trim_end_matches(['\n', '\r']));
+        let cards = load_cards();
+        let card = cards.first().cloned().unwrap_or_else(load_card_file);
         let (video_tx, video_rx) = mpsc::channel();
         let (spotify_tx, spotify_rx) = mpsc::channel();
         let client_id = load_client_id();
         let token = load_token();
         let (watch_tx, watch_rx) = mpsc::channel();
         Self {
+            card_list: cards,
             watch_tx, watch_rx, watch_last: Instant::now(), watch_busy: false, watch_gen: 0, card_sig: None, pending_sig: None, new_on_card: false,
             stats: HashMap::new(), year: chrono::Local::now().year(), past_years: vec![],
             scrub: None, recent: vec![], past_plays: HashMap::new(), labels: HashMap::new(), filter: String::new(), heard: 0.0, counted: false, last_pos: 0.0, unsaved: 0.0,
@@ -1182,8 +1210,74 @@ impl App {
         });
     }
 
+    // every card remembered, in the order they were listed, the open one first
+    fn cards(&self) -> Vec<PathBuf> {
+        let mut cards = self.card_list.clone();
+        if !self.root.as_os_str().is_empty() && !cards.contains(&self.root) { cards.insert(0, self.root.clone()); }
+        cards
+    }
+
+    fn set_cards(&mut self, cards: &[PathBuf]) {
+        self.card_list = cards.to_vec();
+        save_cards(&self.card_list);
+    }
+
     fn pick_card(&mut self) {
         if let Some(dir) = rfd::FileDialog::new().pick_folder() { self.open(dir); }
+    }
+
+    // the picker for the + under the card list: a new card or music folder, kept in the list
+    fn add_card(&mut self) {
+        let Some(dir) = rfd::FileDialog::new().pick_folder() else { return };
+        self.open(dir);
+        self.status = format!("{} added to your cards", self.root.file_name().map(|n| nfc(&n.to_string_lossy())).unwrap_or_else(|| "Folder".into()));
+    }
+
+    fn forget_card(&mut self, root: &Path) {
+        let was_open = root == self.root;
+        let mut cards = self.card_list.clone();
+        cards.retain(|p| p != root);
+        if was_open {
+            if let Some(next) = cards.first().cloned() {
+                self.open(next);
+            } else {
+                self.set_cards(&[]);
+                self.root = PathBuf::new();
+                self.songs.clear();
+                self.playlists.clear();
+                self.playlist_order.clear();
+                self.liked.clear();
+                self.positions.clear();
+                self.recent.clear();
+                self.labels.clear();
+                self.genres.clear();
+                self.moves.clear();
+                self.art_picks.clear();
+                self.videos.clear();
+                self.stats.clear();
+                self.past_plays.clear();
+                self.cues.clear();
+                self.loops.clear();
+                self.now = None;
+                self.queue.clear();
+                self.sink = None;
+                self.clips.clear();
+                self.covers.clear();
+                self.icons.clear();
+                self.playlist_icons.clear();
+                self.spotify_links.clear();
+                self.linked = None;
+                self.fixes.clear();
+                self.removing = None;
+                self.untagged = None;
+                self.view = View::All;
+                self.missing = false;
+                self.status = "No cards listed. Add one to begin.".into();
+            }
+        } else {
+            self.set_cards(&cards);
+            self.status = "Removed from your cards".into();
+        }
     }
 
     // notices when the card is pulled out or plugged back in
@@ -1223,6 +1317,29 @@ impl App {
                     self.playlists.clear();
                     self.playlist_order.clear();
                     self.covers.clear();
+                    self.liked.clear();
+                    self.stats.clear();
+                    self.past_plays.clear();
+                    self.positions.clear();
+                    self.recent.clear();
+                    self.labels.clear();
+                    self.genres.clear();
+                    self.moves.clear();
+                    self.art_picks.clear();
+                    self.videos.clear();
+                    self.cues.clear();
+                    self.loops.clear();
+                    self.icons.clear();
+                    self.playlist_icons.clear();
+                    self.spotify_links.clear();
+                    self.linked = None;
+                    self.fixes.clear();
+                    self.removing = None;
+                    self.dj_a = None;
+                    self.dj_b = None;
+                    self.dj_on = false;
+                    self.dj_key.clear();
+                    self.dj_len = (String::new(), 0.0);
                     self.view = View::All;
                     self.status = "Card removed.".into();
                 }
@@ -1328,7 +1445,11 @@ impl App {
         self.card_sig = None;
         self.pending_sig = None;
         self.new_on_card = false;
-        let _ = fs::write(card_file(), root.to_string_lossy().as_bytes());
+        let mut cards = self.card_list.clone();
+        cards.retain(|p| p != &root);
+        cards.insert(0, root.clone());
+        self.card_list = cards;
+        save_cards(&self.card_list);
         card_migrate(&root);
         self.sink = None;
         self.covers.clear();
@@ -2460,10 +2581,17 @@ impl App {
                 MediaControlEvent::Toggle => self.play_pause(),
                 MediaControlEvent::Play if !playing => self.play_pause(),
                 MediaControlEvent::Pause if playing => self.play_pause(),
-                MediaControlEvent::Previous => self.media_seek(-1.0),
-                MediaControlEvent::Next => self.media_seek(1.0),
+                // the headset and keyboard buttons labelled next and previous move through the
+                // queue; seeking has its own events (Mpris SeekBy, the Windows rewind and fast
+                // forward buttons) and those keep the 5 second skip
+                MediaControlEvent::Previous => self.step(false),
+                MediaControlEvent::Next => self.step(true),
                 MediaControlEvent::Seek(d) | MediaControlEvent::SeekBy(d, _) => {
                     self.media_seek(if matches!(d, souvlaki::SeekDirection::Backward) { -1.0 } else { 1.0 });
+                }
+                MediaControlEvent::SetPosition(MediaPosition(pos)) => {
+                    let at = pos.as_secs_f32();
+                    if self.jump_to(at).is_err() { self.status = "This file type can't skip around.".into(); }
                 }
                 MediaControlEvent::Stop => self.sink = None,
                 _ => {}
@@ -4169,6 +4297,32 @@ impl eframe::App for App {
             ui.set_min_height(ui.available_height());
             egui::ScrollArea::vertical().id_source("sidebar").auto_shrink([false, true]).show(ui, |ui| {
                 let mut go = None;
+                let mut add_card = false;
+                // the cards and folders you have added: the open one is first, and each row
+                // switches to it; right-click one to open it or to take it off the list
+                let cards = self.cards();
+                ui::section(ui, "Cards");
+                let mut chosen_card: Option<PathBuf> = None;
+                let mut forget: Option<PathBuf> = None;
+                for path in &cards {
+                    let name = path.file_name().map(|n| nfc(&n.to_string_lossy())).filter(|n| !n.is_empty()).unwrap_or_else(|| path.to_string_lossy().into_owned());
+                    let open_now = path == &self.root;
+                    let here = fs::read_dir(path).is_ok();
+                    let label = if here { name.clone() } else { format!("{name}  (not connected)") };
+                    let row = ui::nav(ui, Icon::Card, &label, open_now);
+                    let tip = if open_now { "Open now. Right-click to remove it from the list".to_string() } else { format!("Open {name}\n{}", path.display()) };
+                    let row = row.on_hover_text(tip);
+                    row.context_menu(|ui| {
+                        if ui.button(format!("Open {name}")).clicked() { chosen_card = Some(path.clone()); ui.close_menu(); }
+                        if ui.button("Remove from the list").on_hover_text("The music stays where it is").clicked() { forget = Some(path.clone()); ui.close_menu(); }
+                    });
+                    if row.clicked() && !open_now { chosen_card = Some(path.clone()); }
+                }
+                if ui::nav(ui, Icon::Plus, "Add a card or folder...", false).on_hover_text("Pick another memory card or music folder; it joins this list").clicked() {
+                    add_card = true;
+                }
+                if let Some(path) = chosen_card { self.open(path); }
+                if let Some(path) = forget { self.forget_card(&path); }
                 ui::section(ui, "Discover");
                 for (view, icon, label) in [(View::All, Icon::Home, "Home"), (View::Suggestions, Icon::Sparkle, "Made For You"), (View::Visualizer, Icon::Wave, "Visualizer"), (View::Dj, Icon::Dj, "DJ mode")] {
                     if ui::nav(ui, icon, label, self.view == view).clicked() { go = Some(view); }
@@ -4298,6 +4452,7 @@ impl eframe::App for App {
                         self.save_playlists();
                     }
                 }
+                if add_card { self.add_card(); }
             });
             });
         });
@@ -5461,6 +5616,19 @@ mod tests {
         app.dj_on = true;
         app.dj_loop();
         assert!(app.dj_marked().is_some());
+    }
+
+    #[test]
+    fn a_card_list_keeps_every_card_once_and_its_open_one_first() {
+        // what is written to .card-player-card comes back in order, with blank lines and
+        // duplicates (left by older versions or a hand edit) dropped
+        let cards = cards_from("/Volumes/CARD A\n\n/Volumes/CARD B\n/Volumes/CARD A\n  /music/My Folder  \n");
+        assert_eq!(cards, vec![PathBuf::from("/Volumes/CARD A"), PathBuf::from("/Volumes/CARD B"), PathBuf::from("/music/My Folder")]);
+        assert_eq!(cards_text(&cards), "/Volumes/CARD A\n/Volumes/CARD B\n/music/My Folder");
+        assert_eq!(cards_from(&cards_text(&cards)), cards);
+        // an old one-path file still yields exactly one card
+        assert_eq!(cards_from("/Volumes/D-V CARD\n"), vec![PathBuf::from("/Volumes/D-V CARD")]);
+        assert!(cards_from("").is_empty());
     }
 
     // the arrow in a menu opens what it holds when it is clicked; a pointer on its way down the

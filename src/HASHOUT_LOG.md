@@ -460,4 +460,56 @@ A and B belong to one song: `dj_bind` drops them when another song starts (in `p
 
 `repeat_span` is the one place that says a part exists: both ends, a difference of more than a tenth of a second, and in order either way round, so the checks in `dj_set_b`, `dj_part`, `dj_marked`, the page and the tests read the same rule. `dj_len` remembers the length read from a file that is not playing, so the page asks lofty once per song instead of every frame. The tests `a_time_is_read_back_the_way_it_was_written`, `a_repeating_part_is_the_same_part_from_either_end`, `timestamps_and_parts_come_back_from_the_card_in_order`, `the_dj_lane_draws_a_song_with_timestamps_and_a_part` and `the_dj_page_draws_without_a_song_playing` hold the reading, the writing and the drawing down without a window. The last one installs `ui::font_definitions()` first, because `ui::strong` asks for the semibold family `main()` binds.
 
+## src/main.rs, several cards and the media keys
 
+### card_list, cards.txt (.card-player-card), cards_from, cards_text, load_cards, save_cards, add_card, forget_card
+- refers-to: src/main.rs :: card_list, card_file, cards_from, cards_text, load_cards, save_cards, load_card_file, App::cards, App::set_cards, App::add_card, App::forget_card; sidebar section "Cards"
+- kind: rationale
+- logged: v0.2.6 · 26 December 2026
+
+`.card-player-card` holds one path per line now: the card open now first, then every other card or
+folder you added, so the sidebar's Cards list shows them all and a click opens one. The file is in
+the same place with the same name and a single old one-line file loads as a list of one, so nothing
+has to be migrated. `cards_from` drops blank lines and duplicates and trims spaces, and the file is
+written without a trailing newline, which `load_card_file` (the fallback for an old file with a
+blank first line) and `load_cards` both read.
+
+`open` moves the card to the front of the list and saves, so the open one stays on top between
+runs; clicking another row in the sidebar opens it through the same `open`, so that row moves to
+the top too. Right-clicking a row opens a small menu (Open, Remove from the list); `forget_card`
+takes it off the list and, if it was the open one, opens the next, or when the list is empty clears
+the library, the cards' own maps and the player and says "No cards listed", so the next launch
+starts empty and offers Add a card. Removing a card never touches its files.
+
+`songs.clear()` on a pulled-out card left `liked`, `stats`, `labels`, `genres`, `moves`,
+`art_picks`, `videos`, `positions`, `recent`, `cues`, `loops`, `playlist_icons`,
+`spotify_links`, `icons` and the DJ marks behind; `check_card` now clears all of those too,
+because a card that is gone has no likes or counts to keep showing, and when another card mounts
+afterwards its data overwrites instead of mixing with the old one. That was a bug before this
+change: pulling a card and plugging in a different one showed the previous card's likes and
+counts against the new card's songs until each key was overwritten.
+
+### handle_media_keys, MediaPosition
+- refers-to: src/main.rs :: handle_media_keys, media_seek, MediaPosition
+- kind: rationale
+- logged: v0.2.6 · 26 December 2026
+
+The previous and next headset buttons (macOS MPRemoteCommandCenter previousTrack/nextTrack, the
+Windows Previous/Next media buttons, MPRIS Previous/Next) are track buttons everywhere, but
+Cardify sent both to `media_seek`, a 5 second skip, so a headset's next button skipped 5 seconds
+instead of playing the next song. They now call `step(false)` and `step(true)`, and
+`MediaControlEvent::SetPosition` (MPRIS SetPosition, Windows PlaybackPositionChangeRequested) now
+jumps to the given position through `jump_to` (which turns a DJ repeat off if the landing place is
+outside A to B). The rewind and fast-forward buttons still go to `media_seek`, which is where the 5
+second skip belongs. This is the reason the tests did not catch it: the media key handlers are not
+unit tested, and the behaviour looked deliberate because the comments around `media_seek` describe
+the tap-and-hold skipping.
+
+### the cards file test
+- refers-to: src/main.rs :: a_card_list_keeps_every_card_once_and_its_open_one_first
+- kind: rationale
+- logged: v0.2.6 · 26 December 2026
+
+The new test holds the list format: order kept, blank lines (including the trailing one a hand
+edit leaves) and duplicates dropped, spaces trimmed, an old single-path file yielding one card.
+`cards_text` writes no trailing newline so a file that went through it and back is unchanged.

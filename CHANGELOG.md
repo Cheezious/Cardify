@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.6
+
+### New
+- Cards in the sidebar: any number of memory cards and music folders, listed under Cards. Click one to open it, right-click to open or remove it from the list (the music stays where it is), and Add a card or folder... adds another. The list is kept in `.card-player-card` in your home folder, one path per line.
+
+### Fixed
+- The Previous and Next buttons on a headset or keyboard now change the song instead of skipping 5 seconds. Rewind and fast forward still skip 5 seconds, and a position sent by the system (MPRIS, Windows) now jumps there.
+- Pulling out a card now clears the old card's likes, plays, labels and the other per-card data, so plugging in a different card no longer shows the first card's numbers against its songs.
+
 ## 0.2.5
 
 ### New

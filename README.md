@@ -103,6 +103,10 @@ On the Visualizer page, press **+**:
 
 They are kept in `.cardify-visualizers` in your home folder, one file each, and pictures you add are copied into it. To share a shader, or a look that uses no pictures, send its file. Someone else's shader is a program for the graphics card: it cannot read your files, but a badly written one can make the picture stutter or freeze.
 
+## Several cards
+
+Any number of memory cards and music folders can be kept in the list under **Cards** at the top of the sidebar: the open one is marked, a click opens another, right-click a row to open it or take it off the list (its files stay where they are), and **Add a card or folder...** picks another. The list is kept in `.card-player-card` in your home folder, one path per line, the open card first; a file with a single path, as older versions wrote it, loads as a list of one.
+
 ## DJ mode
 
 The DJ mode page, in the sidebar under Discover (or View > DJ Mode, Cmd or Ctrl+Shift+D), is a timeline of the song that is playing:

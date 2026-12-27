@@ -1,6 +1,12 @@
 Cardify plays the music on a music card (the kind with a microSD card in it), or any music folder.
 
-**What's new in 0.2.5**
+**What's new in 0.2.6**
+
+- **Cards in the sidebar.** Any number of memory cards and music folders are listed under Cards. Click one to open it, right-click it for Open or Remove from the list (the music stays where it is), and Add a card or folder... adds another. The list is saved in `.card-player-card` in your home folder.
+- **Headset Next and Previous change the song** instead of skipping 5 seconds. Rewind and fast forward still skip 5 seconds, and a position sent by the system (MPRIS on Linux, the Windows media controls) jumps there.
+- **Pulling out a card clears its data.** Plugging in a different card no longer shows the first card's likes, plays and labels against the new card's songs.
+
+**What was in 0.2.5**
 
 - **DJ mode.** A page of its own, in the sidebar under Discover (or View > DJ Mode, Cmd or Ctrl+Shift+D): a timeline of the song you are playing. Type a time like `1:24.5` and press Add, or press Now to take where the song is, and every timestamp is drawn on the timeline and listed below, one click to jump to it. Mark A and Mark B where a part starts and ends, and Repeat plays that part again and again; parts are saved per song in `loops.txt`, timestamps in `cues.txt`, both inside the card's `cardify.txt`, so a chorus or a beat is still there next time the card is opened.
 
@@ -27,13 +33,13 @@ Cardify plays the music on a music card (the kind with a microSD card in it), or
 
 | Your computer | File |
 | --- | --- |
-| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.5-macos-arm64.dmg` |
-| Windows PC | `Cardify_0.2.5_x64-setup.exe` (or the `.msi`) |
-| Windows PC, nothing installed | `Cardify-0.2.5-windows-x64-portable.zip` |
-| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.5_amd64.deb` |
-| Linux PC (most others) | `cardify_0.2.5_x86_64.AppImage` |
-| Linux PC, nothing installed | `Cardify-0.2.5-linux-x64.tar.gz` |
-| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.5-android.apk` |
+| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.6-macos-arm64.dmg` |
+| Windows PC | `Cardify_0.2.6_x64-setup.exe` (or the `.msi`) |
+| Windows PC, nothing installed | `Cardify-0.2.6-windows-x64-portable.zip` |
+| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.6_amd64.deb` |
+| Linux PC (most others) | `cardify_0.2.6_x86_64.AppImage` |
+| Linux PC, nothing installed | `Cardify-0.2.6-linux-x64.tar.gz` |
+| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.6-android.apk` |
 
 **The first time on a Mac.** Cardify is signed ad hoc, not by Apple, so macOS may say it "can't be opened" or "is damaged". After dragging it to Applications, paste this into Terminal once:
 
