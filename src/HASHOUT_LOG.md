@@ -513,3 +513,12 @@ the tap-and-hold skipping.
 The new test holds the list format: order kept, blank lines (including the trailing one a hand
 edit leaves) and duplicates dropped, spaces trimmed, an old single-path file yielding one card.
 `cards_text` writes no trailing newline so a file that went through it and back is unchanged.
+
+## src/android.rs · MediaPosition and SetPosition
+
+### souvlaki stand-in
+- refers-to: src/android.rs :: souvlaki::MediaPosition, souvlaki::MediaControlEvent::SetPosition
+- kind: rationale
+- logged: v0.2.6 · 26 December 2026
+
+`handle_media_keys` now matches `MediaControlEvent::SetPosition(MediaPosition(pos))`. Android does not build real souvlaki; `src/android.rs` provides a stand-in module of the same shape, so it gained `MediaPosition(pub Duration)` and the `SetPosition` variant. The 0.2.6 release run failed at the Android package build (`unresolved import souvlaki::MediaPosition`) until the stand-in had them.

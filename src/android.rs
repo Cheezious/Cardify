@@ -34,10 +34,13 @@ pub mod souvlaki {
 
     pub enum SeekDirection { Forward, Backward }
 
+    pub struct MediaPosition(pub Duration);
+
     pub enum MediaControlEvent {
         Toggle, Play, Pause, Previous, Next, Stop,
         Seek(SeekDirection),
         SeekBy(SeekDirection, Duration),
+        SetPosition(MediaPosition),
         Other,
     }
 
