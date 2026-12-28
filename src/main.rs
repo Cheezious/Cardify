@@ -52,7 +52,7 @@ struct Linked {
 // what a background Spotify request came back with. The token is handed back when a
 // refresh token had to be traded for a fresh one, so the app can keep using it
 enum SpotifyDone {
-    Linked(String, Result<spotify::Playlist, String>, Option<String>),
+    Linked(String, Result<spotify::Playlist, String>, Option<(String, String)>),
     SignedIn(Result<(String, String), String>),
 }
 
@@ -355,6 +355,18 @@ fn fold_body<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let body = ui.indent("cardify_fold_body", add).inner;
     ui.add_space(2.0);
     body
+}
+
+fn typing(ctx: &egui::Context, fixes: &HashMap<String, (String, String, String)>) -> bool {
+    ctx.memory(|m| m.focused().is_some_and(|f| {
+        f == egui::Id::new("search") || f == egui::Id::new("new_playlist") || f == egui::Id::new("artist_filter")
+            || f == egui::Id::new("move_album") || f == egui::Id::new("genre_custom") || f == egui::Id::new("rename_playlist")
+            || f == egui::Id::new("playlist_rename") || f == egui::Id::new("play_icon") || f == egui::Id::new("pause_icon")
+            || f == egui::Id::new("spotify_link") || f == egui::Id::new("spotify_client") || f == egui::Id::new("dj_time")
+            || f == egui::Id::new("dj_a") || f == egui::Id::new("dj_b") || f == egui::Id::new("video_find")
+            || f == egui::Id::new("settings_spotify_client") || f == egui::Id::new("own_name") || f == egui::Id::new("own_code")
+            || fixes.keys().any(|k| f == egui::Id::new(("fix_name", k)) || f == egui::Id::new(("fix_artist", k)) || f == egui::Id::new(("fix_album", k)))
+    }))
 }
 
 const GENRES: &[&str] = &[
@@ -1239,6 +1251,7 @@ impl App {
         cards.retain(|p| p != root);
         if was_open {
             if let Some(next) = cards.first().cloned() {
+                self.set_cards(&cards);
                 self.open(next);
             } else {
                 self.set_cards(&[]);
@@ -1261,6 +1274,13 @@ impl App {
                 self.now = None;
                 self.queue.clear();
                 self.sink = None;
+                self.length = 0.0;
+                self.seek_len = 0.0;
+                self.heard = 0.0;
+                self.counted = false;
+                self.last_pos = 0.0;
+                self.reported = None;
+                self.dj_clear();
                 self.clips.clear();
                 self.covers.clear();
                 self.icons.clear();
@@ -1311,6 +1331,12 @@ impl App {
                     self.sink = None;
                     self.now = None;
                     self.queue.clear();
+                    self.length = 0.0;
+                    self.seek_len = 0.0;
+                    self.heard = 0.0;
+                    self.counted = false;
+                    self.last_pos = 0.0;
+                    self.reported = None;
                     self.songs.clear();
                     self.clips.clear();
                     self.untagged = None;
@@ -1335,11 +1361,7 @@ impl App {
                     self.linked = None;
                     self.fixes.clear();
                     self.removing = None;
-                    self.dj_a = None;
-                    self.dj_b = None;
-                    self.dj_on = false;
-                    self.dj_key.clear();
-                    self.dj_len = (String::new(), 0.0);
+                    self.dj_clear();
                     self.view = View::All;
                     self.status = "Card removed.".into();
                 }
@@ -1381,12 +1403,18 @@ impl App {
         let view = self.view.clone();
         let playing = self.now.map(|i| self.songs[i].key.clone());
         let queue: Vec<String> = self.queue.iter().map(|&i| self.songs[i].key.clone()).collect();
+        let heard = (self.length, self.seek_len, self.heard, self.counted, self.last_pos);
+        let marks = (self.dj_key.clone(), self.dj_a, self.dj_b, self.dj_on, self.dj_a_text.clone(), self.dj_b_text.clone());
         self.open(self.root.clone());
         let index: HashMap<String, usize> = self.songs.iter().enumerate().map(|(i, s)| (s.key.clone(), i)).collect();
         self.now = playing.and_then(|k| index.get(&k).copied());
         self.queue = queue.iter().filter_map(|k| index.get(k).copied()).collect();
         // if the playing song was deleted from the card, it stops
         self.sink = if self.now.is_some() { sink } else { None };
+        if self.now.is_some() {
+            (self.length, self.seek_len, self.heard, self.counted, self.last_pos) = heard;
+            (self.dj_key, self.dj_a, self.dj_b, self.dj_on, self.dj_a_text, self.dj_b_text) = marks;
+        }
         self.view = view;
         if self.sink.is_none() { self.dj_on = false; }
         self.reported = None;
@@ -1455,6 +1483,13 @@ impl App {
         self.covers.clear();
         self.now = None;
         self.queue.clear();
+        self.length = 0.0;
+        self.seek_len = 0.0;
+        self.heard = 0.0;
+        self.counted = false;
+        self.last_pos = 0.0;
+        self.reported = None;
+        self.dj_clear();
         self.fixes.clear();
         self.removing = None;
         self.songs = walkdir::WalkDir::new(&root)
@@ -1868,7 +1903,10 @@ impl App {
             match item {
                 SpotifyDone::Linked(old_name, result, token) => match result {
                     Ok(list) => {
-                        if token.is_some() { self.token = token.clone(); }
+                        if let Some((access, refresh)) = token {
+                            self.token = Some(access);
+                            if !refresh.is_empty() { save_token(&refresh); }
+                        }
                         let mut name = old_name.clone();
                         // Spotify's name ends up in a tab-separated file, so it can't carry tabs or line breaks
                         let spotify_name = list.name.replace(['\t', '\n', '\r'], " ").trim().to_string();
@@ -1986,9 +2024,13 @@ impl App {
             // signed in: the whole list, private playlists included. An access token lasts an
             // hour and isn't kept; the refresh token on this Mac is, and buys a fresh one
             let mut token = access;
+            let mut fresh_refresh = String::new();
             if token.is_none() {
                 if let Some(refresh) = &refresh {
-                    if let Ok((fresh, _)) = spotify::refresh(&client, refresh) { token = Some(fresh); }
+                    if let Ok((fresh, next)) = spotify::refresh(&client, refresh) {
+                        token = Some(fresh);
+                        if !next.is_empty() { fresh_refresh = next; }
+                    }
                 }
             }
             let mut result = Err(String::new());
@@ -1996,16 +2038,17 @@ impl App {
                 result = spotify::full_playlist(&id, current);
                 if result.is_err() {
                     if let Some(refresh) = &refresh {
-                        if let Ok((fresh, _)) = spotify::refresh(&client, refresh) {
+                        if let Ok((fresh, next)) = spotify::refresh(&client, refresh) {
                             result = spotify::full_playlist(&id, &fresh);
                             token = Some(fresh);
+                            if !next.is_empty() { fresh_refresh = next; }
                         }
                     }
                 }
             }
             // no sign-in, or Spotify said no: the public page, which shows at most 50 tracks
             let result = result.or_else(|_| spotify::public_playlist(&id));
-            let _ = tx.send(SpotifyDone::Linked(label, result, token));
+            let _ = tx.send(SpotifyDone::Linked(label, result, token.map(|t| (t, fresh_refresh))));
         });
     }
 
@@ -2679,6 +2722,17 @@ impl App {
         self.dj_b_text.clear();
     }
 
+    // another card, or none at all: its marks, its typed times and the length read for it go
+    fn dj_clear(&mut self) {
+        self.dj_a = None;
+        self.dj_b = None;
+        self.dj_on = false;
+        self.dj_key.clear();
+        self.dj_a_text.clear();
+        self.dj_b_text.clear();
+        self.dj_len = (String::new(), 0.0);
+    }
+
     // where the end being marked goes: the playhead, or the song's start when nothing plays
     fn dj_spot(&self) -> f32 {
         let total = if self.seek_len > 0.0 { self.seek_len } else { self.length };
@@ -3102,6 +3156,7 @@ impl App {
         }
         self.split_artists();
         self.covers.clear();
+        self.reported = None;
         // "Not now" keeps it away until the card is loaded again
         if self.untagged.is_some() {
             let left = self.songs.iter().filter(|s| s.missing != 0).count();
@@ -3977,15 +4032,7 @@ impl eframe::App for App {
             }
         }
         // Space pauses, unless you're typing; taken before buttons can react to it
-        let typing = ctx.memory(|m| m.focused().is_some_and(|f| {
-            f == egui::Id::new("search") || f == egui::Id::new("new_playlist") || f == egui::Id::new("artist_filter")
-                || f == egui::Id::new("move_album") || f == egui::Id::new("genre_custom") || f == egui::Id::new("rename_playlist")
-                || f == egui::Id::new("playlist_rename") || f == egui::Id::new("play_icon") || f == egui::Id::new("pause_icon")
-                || f == egui::Id::new("spotify_link") || f == egui::Id::new("spotify_client") || f == egui::Id::new("dj_time")
-                || f == egui::Id::new("dj_a") || f == egui::Id::new("dj_b")
-                // the tag boxes on the missing-tags page, which are named after their song
-                || self.fixes.keys().any(|k| f == egui::Id::new(("fix_name", k)) || f == egui::Id::new(("fix_artist", k)) || f == egui::Id::new(("fix_album", k)))
-        }));
+        let typing = typing(ctx, &self.fixes);
         if !typing && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
             self.play_pause();
         }
@@ -4026,6 +4073,7 @@ impl eframe::App for App {
         if self.glow.is_some_and(|(_, t, _)| t.elapsed() > Duration::from_secs(4)) { self.glow = None; }
         self.finish_videos();
         self.handle_media_keys();
+        self.track_listening();
         if let Some(v) = self.video.as_mut() { v.tick(ctx, self.volume); }
         if self.video.is_some() && self.video_place == video::Place::Inline && self.view != View::Watch && !self.video_full {
             self.video_place = video::Place::Pip;
@@ -4042,12 +4090,11 @@ impl eframe::App for App {
                 return;
             }
         }
-        self.track_listening();
         self.dj_repaint(ctx);
         if self.view != View::Visualizer { self.own_flush(); }
         self.refresh_suggestions();
         let mut actions = chrome::native_actions();
-        actions.extend(chrome::shortcuts(ctx));
+        actions.extend(chrome::shortcuts(ctx, typing));
         let own_frame = chrome::uses_own_frame(self.prefs.desktop_frame);
         if own_frame { chrome::resize_edges(ctx); }
         #[cfg(target_os = "android")]
@@ -5659,5 +5706,63 @@ mod tests {
         assert!(frame(Vec::new()), "the click did not open the row");
         assert!(frame(vec![button(true), button(false)]));
         assert!(!frame(Vec::new()), "the second click did not close the row");
+    }
+
+    #[test]
+    fn a_text_box_in_a_dialog_or_the_editor_counts_as_typing() {
+        // Space, the digits and the arrows are left to the box that has focus, wherever it is:
+        // the song search of the video picker and the visualizer editor's boxes included
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 400.0));
+        let fixes: HashMap<String, (String, String, String)> = HashMap::new();
+        for id in ["video_find", "settings_spotify_client", "own_name", "own_code", "search", "some_other_box"] {
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let mut text = String::new();
+            let mut counted = false;
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut text).id(egui::Id::new(id)));
+                });
+                ctx.memory_mut(|m| m.request_focus(egui::Id::new(id)));
+                counted = typing(ctx, &fixes);
+            });
+            assert_eq!(counted, id != "some_other_box", "typing in {id}");
+        }
+    }
+
+    #[test]
+    fn the_track_keys_leave_the_arrows_alone_while_typing() {
+        // Cmd or Ctrl + Left and Right move the cursor inside a text box, so they only change the
+        // song when no box has focus
+        let ctx = egui::Context::default();
+        let arrow = egui::Event::Key { key: egui::Key::ArrowRight, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
+        let mut typed = None;
+        let _ = ctx.run(egui::RawInput { events: vec![arrow.clone()], ..Default::default() }, |ctx| typed = chrome::shortcuts(ctx, true));
+        assert_eq!(typed, None);
+        let mut played = None;
+        let _ = ctx.run(egui::RawInput { events: vec![arrow.clone()], ..Default::default() }, |ctx| played = chrome::shortcuts(ctx, false));
+        assert_eq!(played, Some(chrome::Action::Next));
+    }
+
+    #[test]
+    fn the_dj_marks_belong_to_one_song_and_leave_with_the_card() {
+        let mut app = App::new();
+        app.dj_key = "a.mp3".into();
+        app.dj_a = Some(10.0);
+        app.dj_b = Some(20.0);
+        app.dj_on = true;
+        app.dj_a_text = "0:10.0".into();
+        app.dj_b_text = "0:20.0".into();
+        app.dj_bind("a.mp3");
+        assert_eq!(app.dj_marked(), Some((10.0, 20.0)));
+        app.dj_bind("b.mp3");
+        assert_eq!(app.dj_marked(), None);
+        assert!(app.dj_a_text.is_empty() && app.dj_b_text.is_empty());
+        app.dj_a = Some(5.0);
+        app.dj_b = Some(9.0);
+        app.dj_on = true;
+        app.dj_clear();
+        assert_eq!(app.dj_marked(), None);
+        assert!(app.dj_key.is_empty() && app.dj_a_text.is_empty() && app.dj_b_text.is_empty());
     }
 }

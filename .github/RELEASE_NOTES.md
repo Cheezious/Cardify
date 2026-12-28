@@ -1,6 +1,14 @@
 Cardify plays the music on a music card (the kind with a microSD card in it), or any music folder.
 
-**What's new in 0.2.7**
+**What's new in 0.2.8**
+
+- **Removing the open card takes it off the list.** Right-click the card that is open under Cards and choose Remove from the list. Before, Cardify opened the next card but left the removed one listed.
+- **Typing no longer sets the player off.** In the song search of Add a music video, the Spotify Client ID box in Settings and the visualizer editor, a space paused the song, a digit jumped in it, and the arrow keys could not move the cursor in the editor. Those keys now stay with the box you are typing in, and Cmd or Ctrl with the arrow keys moves the cursor in any text box instead of changing the song or the volume.
+- **Switching cards starts clean.** The progress bar no longer shows the last song's total time with nothing playing, the media controls show the new song's title, and a song on the next card with the same file name no longer inherits the DJ marks A and B.
+- **Listening time counts in fullscreen.** Plays and minutes in Wrapped are counted while the visualizer or a video is full screen.
+- **Spotify sign-in keeps working** when Spotify hands back a new refresh token while a playlist is linked.
+
+**What was in 0.2.7**
 
 - **Android updates install over the last version.** Every Android APK used to be signed with a key made for that build only, so Android would not install one over another. Every build now uses the same Cardify release key, and from this version on each new APK updates the one before it. If 0.2.6 or earlier is on the phone, uninstall it once before installing this one.
 
@@ -37,13 +45,13 @@ Cardify plays the music on a music card (the kind with a microSD card in it), or
 
 | Your computer | File |
 | --- | --- |
-| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.7-macos-arm64.dmg` |
-| Windows PC | `Cardify_0.2.7_x64-setup.exe` (or the `.msi`) |
-| Windows PC, nothing installed | `Cardify-0.2.7-windows-x64-portable.zip` |
-| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.7_amd64.deb` |
-| Linux PC (most others) | `cardify_0.2.7_x86_64.AppImage` |
-| Linux PC, nothing installed | `Cardify-0.2.7-linux-x64.tar.gz` |
-| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.7-android.apk` |
+| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.8-macos-arm64.dmg` |
+| Windows PC | `Cardify_0.2.8_x64-setup.exe` (or the `.msi`) |
+| Windows PC, nothing installed | `Cardify-0.2.8-windows-x64-portable.zip` |
+| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.8_amd64.deb` |
+| Linux PC (most others) | `cardify_0.2.8_x86_64.AppImage` |
+| Linux PC, nothing installed | `Cardify-0.2.8-linux-x64.tar.gz` |
+| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.8-android.apk` |
 
 **The first time on a Mac.** Cardify is signed ad hoc, not by Apple, so macOS may say it "can't be opened" or "is damaged". After dragging it to Applications, paste this into Terminal once:
 

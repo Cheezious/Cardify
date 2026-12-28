@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.8
+
+### Fixed
+- Removing the open card from the list under Cards now takes it off the list; before, it opened the next card but stayed listed.
+- Space, the number keys and the arrow keys stay with the text box you are typing in. The song search in the Add a music video window, the Client ID box in Settings and the visualizer editor were not counted as typing, so a space paused the song, a digit jumped in it and the arrow keys could not move the cursor in the editor. Cmd or Ctrl with the arrow keys now moves the cursor in any text box instead of changing the song or the volume.
+- Switching cards no longer keeps the last song's total time, DJ marks or media title, so the progress bar shows 0:00 with nothing playing and a song with the same file name on the next card does not inherit A and B.
+- Listening time and play counts are counted while the visualizer or a video is fullscreen.
+- Linking a Spotify playlist keeps the new refresh token when Spotify sends one, so the sign-in keeps working.
+
 ## 0.2.7
 
 ### Fixed

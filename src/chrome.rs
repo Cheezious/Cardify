@@ -83,7 +83,7 @@ pub fn menu_bar(ui: &mut egui::Ui, shuffle: bool, repeat: bool, compact: bool) -
     chosen
 }
 
-pub fn shortcuts(ctx: &egui::Context) -> Option<Action> {
+pub fn shortcuts(ctx: &egui::Context, typing: bool) -> Option<Action> {
     let c = egui::Modifiers::COMMAND;
     let keys = [
         (c, egui::Key::O, Action::OpenCard), (c, egui::Key::N, Action::NewPlaylist), (c, egui::Key::Comma, Action::Appearance),
@@ -97,7 +97,9 @@ pub fn shortcuts(ctx: &egui::Context) -> Option<Action> {
         (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::D, Action::Go(Page::Dj)),
         (egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::M, Action::Mini),
     ];
-    keys.into_iter().find(|(m, k, _)| ctx.input_mut(|i| i.consume_key(*m, *k))).map(|(_, _, a)| a)
+    let arrow = |k: egui::Key| matches!(k, egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::ArrowUp | egui::Key::ArrowDown);
+    keys.into_iter().filter(|(_, k, _)| !(typing && arrow(*k)))
+        .find(|(m, k, _)| ctx.input_mut(|i| i.consume_key(*m, *k))).map(|(_, _, a)| a)
 }
 
 pub fn caption_buttons(ui: &mut egui::Ui) {

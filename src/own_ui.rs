@@ -163,14 +163,14 @@ impl App {
                     if ui::icon_button(ui, Icon::Close, 28.0, false).on_hover_text("Close this panel").clicked() { self.own_edit = false; }
                 });
             });
-            ui.add(egui::TextEdit::singleline(&mut one.name).hint_text("Name").desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
+            ui.add(egui::TextEdit::singleline(&mut one.name).id(egui::Id::new("own_name")).hint_text("Name").desired_width(f32::INFINITY).margin(egui::vec2(8.0, 6.0)));
             match &mut one.kind {
                 Kind::Design(d) => self.own_design(ui, d),
                 Kind::Shader { text, .. } => {
                     title(ui, "Code");
                     weak(ui, "Shadertoy code works as it is: iChannel0 is the song. Cardify's own inputs (R, T, B, M, H, L, K, S, P) work too. It updates as you type.");
                     ui.add_space(4.0);
-                    let edited = ui.add(egui::TextEdit::multiline(text).code_editor().desired_width(f32::INFINITY).desired_rows(18)).changed();
+                    let edited = ui.add(egui::TextEdit::multiline(text).id(egui::Id::new("own_code")).code_editor().desired_width(f32::INFINITY).desired_rows(18)).changed();
                     if edited { one.kind = own::shader(&text.clone()); }
                 }
             }

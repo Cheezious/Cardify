@@ -545,3 +545,82 @@ Java runtime. `.gitignore` keeps ignoring `*.keystore` and `*.jks` but lets that
 workflow still prefers the repository secrets when they are set; otherwise it signs with the
 saved key, so every build after this one installs over the last. The 0.2.6 and earlier APKs were
 signed with keys that were thrown away, so one uninstall is needed to get onto 0.2.7.
+
+## src/main.rs, the bugs found for 0.2.8
+
+### forget_card, open, refresh, check_card, dj_clear
+- refers-to: src/main.rs :: forget_card, open, refresh, check_card, dj_clear, save_tags
+- kind: rationale
+- logged: v0.2.8 · 27 December 2026
+
+Removing the open card from the list (right-click, Remove from the list) with another card left
+opened the next card but kept the removed one in the list: `forget_card` called `open(next)` before
+writing the shorter list, and `open` saves `self.card_list`, which still held the removed path.
+`set_cards(&cards)` now runs first. Taking the last card off the list, opening another card and
+losing the card (`check_card`) also reset the player's numbers: `length`, `seek_len`, `heard`,
+`counted`, `last_pos` and `reported`. Before, the progress bar showed the last song's total time
+with nothing playing, and the first song of the next card at the same index did not send its title
+to the media keys because `reported` still matched `(index, playing)`. `save_tags` clears `reported`
+for the same reason: a retagged song kept its old title on the headset and in MPRIS.
+
+`open` now calls `dj_clear` too, which drops A, B, the repeat flag, their typed boxes and the
+cached length of a song that is not playing. Before, the DJ marks stayed behind when the card
+changed, so a song on the next card with the same file key (for example "01 Intro.mp3") inherited
+A and B, and with Repeat on it looped at the old card's seconds. `refresh` goes through `open` while
+the same song keeps playing, so it saves those numbers and the marks before and puts them back after
+when the song is still on the card; `check_card` clears the same fields through `dj_clear`.
+
+### track_listening before the fullscreen returns
+- refers-to: src/main.rs :: update, track_listening
+- kind: rationale
+- logged: v0.2.8 · 27 December 2026
+
+`track_listening` sat after `if self.vis_windows(ctx) { return; }` and the inline fullscreen video
+block, so while the visualizer or a video was fullscreen the listening time and the play count were
+never added, and the Wrapped numbers came out short. It now runs right after `handle_media_keys`,
+before those two returns.
+
+### typing(), video_find, settings_spotify_client, own_name, own_code
+- refers-to: src/main.rs :: typing, update; src/own_ui.rs :: own_panel
+- kind: rationale
+- logged: v0.2.8 · 27 December 2026
+
+The guard that keeps Space, the digits and the arrows from reaching the player while a text box has
+focus was an inline list of ids and three boxes were missing: the video picker's song search
+(`video_find`), the Settings Spotify client ID (`settings_spotify_client`), and the visualizer
+editor's name and code boxes, which had auto-generated ids. Typing a space in the song search
+paused the song, typing a digit jumped to that tenth, and in the visualizer editor the arrow keys
+were taken by the player before the page drew, so the cursor could not be moved at all. The two
+editor boxes now have ids (`own_name`, `own_code`), the list moved into `typing(ctx, fixes)`, and
+the test `a_text_box_in_a_dialog_or_the_editor_counts_as_typing` holds every id in it.
+
+### chrome::shortcuts(ctx, typing)
+- refers-to: src/chrome.rs :: shortcuts; src/main.rs :: update
+- kind: rationale
+- logged: v0.2.8 · 27 December 2026
+
+Cmd or Ctrl with Left, Right, Up and Down are Next, Previous, Volume Up and Volume Down, but they
+are also the cursor and word keys inside a text box on macOS, Windows and Linux, so pressing them
+while typing in the search box changed the song. `shortcuts` now takes `typing` and leaves those
+four alone when a box has focus. The test `the_track_keys_leave_the_arrows_alone_while_typing`
+checks that the arrow event is still there for the box to use.
+
+### link_spotify, SpotifyDone::Linked
+- refers-to: src/main.rs :: link_spotify, spotify_done, SpotifyDone
+- kind: rationale
+- logged: v0.2.8 · 27 December 2026
+
+Spotify can hand back a new refresh token with a refresh. `link_spotify` discarded it
+(`if let Ok((fresh, _)) = spotify::refresh(...)`) and `SpotifyDone::Linked` only carried the access
+token back, so a rotated refresh token was lost and the saved sign-in could stop working later.
+The message now carries `(access, refresh)` and `spotify_done` saves the new refresh token when one
+came back.
+
+### the_dj_marks_belong_to_one_song_and_leave_with_the_card
+- refers-to: src/main.rs :: a_text_box_in_a_dialog_or_the_editor_counts_as_typing, the_track_keys_leave_the_arrows_alone_while_typing, the_dj_marks_belong_to_one_song_and_leave_with_the_card
+- kind: rationale
+- logged: v0.2.8 · 27 December 2026
+
+Three tests for the fixes above: the typing guard for the boxes that were missed, the arrow
+shortcuts left alone while typing, and `dj_bind` / `dj_clear` dropping the marks when the song or
+the card changes.
