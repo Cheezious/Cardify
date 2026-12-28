@@ -193,6 +193,22 @@ fn loops_text(loops: &HashMap<String, Vec<(f32, f32)>>) -> String {
     lines.into_iter().map(|line| line + "\n").collect()
 }
 
+// the song that was playing last and where it was (last.txt: "song<tab>seconds"), so the next launch resumes it
+fn last_from(text: &str) -> Option<(String, f32)> {
+    let (key, at) = text.lines().next()?.split_once('\t')?;
+    let at = at.trim().parse::<f32>().ok().filter(|a| a.is_finite() && *a >= 0.0)?;
+    (!key.is_empty()).then(|| (key.to_string(), at))
+}
+
+fn last_text(key: &str, at: f32) -> String {
+    format!("{key}\t{:.2}\n", at.max(0.0))
+}
+
+// a place worth resuming at: not the first second, and not the last couple, which would end the song at once
+fn resume_at(at: f32, total: f32) -> Option<f32> {
+    (at >= 1.0 && (total <= 0.0 || at < total - 2.0)).then_some(at)
+}
+
 // the picture inside the song file, or an image sitting in its folder
 fn cover_bytes(path: &Path) -> Option<Vec<u8>> {
     let embedded = lofty::read_from_path(path).ok().and_then(|f| {
@@ -979,6 +995,8 @@ struct App {
     seek_len: f32,
     // the last number-key jump: when, where to, and where we were
     last_seek: Option<(Instant, f32, f32)>,
+    // where the song shown in the player bar was left when the app closed, for the first Play to resume there
+    resume: Option<f32>,
     playlists: BTreeMap<String, Vec<String>>,
     // the order you put the playlists in, saved on the card as playlist-order.txt
     playlist_order: Vec<String>,
@@ -1108,7 +1126,7 @@ impl App {
             // a remembered card starts as "missing", so it loads as soon as it's found
             missing: !card.as_os_str().is_empty(),
             _stream: stream, handle, sink: None, root: card, songs: vec![], covers: HashMap::new(),
-            art_picks: HashMap::new(), icons: HashMap::new(), playlist_icons: HashMap::new(), rename_text: String::new(), rename_for: String::new(), spotify_links: HashMap::new(), linked: None, spotify_text: String::new(), spotify_rx, spotify_tx, client_id, token, login_open: false, link_for: None, show_missing: false, liked: HashSet::new(), view: View::All, suggestions: vec![], suggest_sig: (0, 0, 0, 0, 0), suggest_nonce: 0, colours: load_colours(), look: load_look(), show_colours: false, settings_tab: 0, ffmpeg_at: None, video_pick: None, prefs: load_prefs(), tap: visualizer::tap(), visual: visualizer::Visualizer::new(load_prefs().visualizer), owns: own::all(), own_at: own::find(&load_prefs().own_visualizer), own_edit: false, own_dirty: false, own_delete: false, own_note: String::new(), own_pics: HashMap::new(), own_ground: None, show_about: false, thumbs: HashMap::new(), search: String::new(), length: 0.0, seek_len: 0.0, last_seek: None, playlists: BTreeMap::new(), playlist_order: vec![], side_sel: None, side_rename: None, side_text: String::new(), new_name: String::new(), moves: HashMap::new(), move_text: String::new(), genres: HashMap::new(), genre_text: String::new(), album_artist: String::new(),
+            art_picks: HashMap::new(), icons: HashMap::new(), playlist_icons: HashMap::new(), rename_text: String::new(), rename_for: String::new(), spotify_links: HashMap::new(), linked: None, spotify_text: String::new(), spotify_rx, spotify_tx, client_id, token, login_open: false, link_for: None, show_missing: false, liked: HashSet::new(), view: View::All, suggestions: vec![], suggest_sig: (0, 0, 0, 0, 0), suggest_nonce: 0, colours: load_colours(), look: load_look(), show_colours: false, settings_tab: 0, ffmpeg_at: None, video_pick: None, prefs: load_prefs(), tap: visualizer::tap(), visual: visualizer::Visualizer::new(load_prefs().visualizer), owns: own::all(), own_at: own::find(&load_prefs().own_visualizer), own_edit: false, own_dirty: false, own_delete: false, own_note: String::new(), own_pics: HashMap::new(), own_ground: None, show_about: false, thumbs: HashMap::new(), search: String::new(), length: 0.0, seek_len: 0.0, last_seek: None, resume: None, playlists: BTreeMap::new(), playlist_order: vec![], side_sel: None, side_rename: None, side_text: String::new(), new_name: String::new(), moves: HashMap::new(), move_text: String::new(), genres: HashMap::new(), genre_text: String::new(), album_artist: String::new(),
             theme: load_theme(), queue: vec![],
             now: None, shuffle: false, repeat: false, cues: HashMap::new(), loops: HashMap::new(), dj_a: None, dj_b: None, dj_on: false, dj_time: String::new(), dj_a_text: String::new(), dj_b_text: String::new(), dj_len: (String::new(), 0.0), dj_key: String::new(), volume: 0.8, speed: 1.0, scan: None, scanned: false, media_hold: None, glow: None, controls_w: 0.0, right_w: 0.0, videos: HashMap::new(), clips: vec![], fixes: HashMap::new(), removing: None, untagged: None, video_tx, video_rx,
             status: "Insert your card, then open it.".into(),
@@ -1280,6 +1298,7 @@ impl App {
                 self.counted = false;
                 self.last_pos = 0.0;
                 self.reported = None;
+                self.resume = None;
                 self.dj_clear();
                 self.clips.clear();
                 self.covers.clear();
@@ -1337,6 +1356,7 @@ impl App {
                     self.counted = false;
                     self.last_pos = 0.0;
                     self.reported = None;
+                    self.resume = None;
                     self.songs.clear();
                     self.clips.clear();
                     self.untagged = None;
@@ -1408,13 +1428,18 @@ impl App {
         self.open(self.root.clone());
         let index: HashMap<String, usize> = self.songs.iter().enumerate().map(|(i, s)| (s.key.clone(), i)).collect();
         self.now = playing.and_then(|k| index.get(&k).copied());
-        self.queue = queue.iter().filter_map(|k| index.get(k).copied()).collect();
+        if !queue.is_empty() { self.queue = queue.iter().filter_map(|k| index.get(k).copied()).collect(); }
         // if the playing song was deleted from the card, it stops
         self.sink = if self.now.is_some() { sink } else { None };
-        if self.now.is_some() {
+        if self.sink.is_some() {
             (self.length, self.seek_len, self.heard, self.counted, self.last_pos) = heard;
-            (self.dj_key, self.dj_a, self.dj_b, self.dj_on, self.dj_a_text, self.dj_b_text) = marks;
         }
+        if self.now.is_some() {
+            (self.dj_key, self.dj_a, self.dj_b, self.dj_on, self.dj_a_text, self.dj_b_text) = marks;
+        } else {
+            self.resume = None;
+        }
+        if self.sink.is_some() { self.resume = None; }
         self.view = view;
         if self.sink.is_none() { self.dj_on = false; }
         self.reported = None;
@@ -1489,6 +1514,7 @@ impl App {
         self.counted = false;
         self.last_pos = 0.0;
         self.reported = None;
+        self.resume = None;
         self.dj_clear();
         self.fixes.clear();
         self.removing = None;
@@ -1553,6 +1579,16 @@ impl App {
         self.clips = self.find_clips();
         self.cues = cues_from(&card_text(&root, "cues.txt").unwrap_or_default());
         self.loops = loops_from(&card_text(&root, "loops.txt").unwrap_or_default());
+        if let Some((key, at)) = last_from(&card_text(&root, "last.txt").unwrap_or_default()) {
+            if let Some(i) = self.songs.iter().position(|s| s.key == key) {
+                let total = lofty::read_from_path(&self.songs[i].path).map_or(0.0, |f| f.properties().duration().as_secs_f32());
+                self.now = Some(i);
+                self.length = total;
+                self.seek_len = total;
+                self.resume = resume_at(at, total);
+                self.status = self.songs[i].name.clone();
+            }
+        }
         self.untagged = None;
         let untagged = self.songs.iter().filter(|s| s.missing != 0).count();
         if untagged > 0 { self.untagged = Some(untagged); }
@@ -1566,12 +1602,17 @@ impl App {
         } else {
             View::All
         };
+        if let Some(i) = self.now {
+            self.queue = self.visible();
+            if !self.queue.contains(&i) { self.queue = (0..self.songs.len()).collect(); }
+        }
         self.root = root;
     }
 
     fn play(&mut self, i: usize) -> bool {
         let key = self.songs[i].key.clone();
         self.dj_bind(&key);
+        self.resume = None;
         self.sink = None;
         self.now = Some(i);
         self.video = None;
@@ -1610,6 +1651,7 @@ impl App {
                 sink.append(visualizer::tapped(source, self.tap.clone()));
                 self.sink = Some(sink);
                 self.status = self.songs[i].name.clone();
+                self.save_last();
                 true
             }
             _ => {
@@ -1617,6 +1659,16 @@ impl App {
                 false
             }
         }
+    }
+
+    // remembers the song in the player bar and where it is, so the next launch shows it there
+    fn save_last(&mut self) {
+        let Some(i) = self.now else { return };
+        let at = if self.sink.as_ref().is_some_and(|s| !s.empty()) {
+            let heard = self.heard();
+            if self.length > 0.0 { heard.min(self.length) } else { heard }
+        } else { 0.0 };
+        let _ = card_write(&self.root, "last.txt", last_text(&self.songs[i].key, at));
     }
 
     fn reopen_sound(&mut self) {
@@ -3366,24 +3418,27 @@ impl App {
     fn play_pause(&mut self) {
         // while a video is open, Space and the media keys control it
         if let Some(video) = &self.video { return video.toggle(); }
-        match &self.sink {
-            Some(s) if s.is_paused() => s.play(),
-            Some(s) => s.pause(),
-            None => {
-                if let Some(i) = self.now {
-                    self.play(i);
-                } else {
-                    self.queue = self.visible();
-                    if let Some(&i) = self.queue.first() { self.play(i); }
+        if let Some(s) = &self.sink {
+            if s.is_paused() { s.play(); } else { s.pause(); self.save_last(); }
+            return;
+        }
+        if let Some(i) = self.now {
+            let at = self.resume.take();
+            if self.play(i) {
+                if let Some(at) = at {
+                    if self.seek_heard(at).is_err() { self.status = "This file type can't skip around.".into(); }
                 }
             }
+        } else {
+            self.queue = self.visible();
+            if let Some(&i) = self.queue.first() { self.play(i); }
         }
     }
 
     // progress bar: drag or click it to jump around the song
     fn progress(&mut self, ui: &mut egui::Ui) {
         let time = |s: f32| format!("{}:{:02}", s as u32 / 60, s as u32 % 60);
-        let mut pos = self.heard().min(self.length);
+        let mut pos = (if self.sink.is_some() { self.heard() } else { self.resume.unwrap_or(0.0) }).min(self.length);
         // the bar has a colour and a thickness of its own, set in the colours window
         let [r, g, b] = self.look.bar;
         let bar_colour = if self.look.bar == Look::default().bar { ui.visuals().selection.bg_fill } else { egui::Color32::from_rgb(r, g, b) };
@@ -3752,7 +3807,7 @@ impl eframe::App for App {
         if self.theme == glass::NAME && glass::installed() { [0.0; 4] } else { [0.07, 0.08, 0.11, 1.0] }
     }
 
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.own_flush(); }
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.save_last(); self.own_flush(); }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.dj_loop();
@@ -4801,7 +4856,7 @@ impl App {
     fn visualizer_page(&mut self, ui: &mut egui::Ui) {
         let ours = visualizer::NAMES.len();
         let count = ours + self.owns.len();
-        let now = self.own_at.map_or(self.visual.current, |n| ours + n);
+        let now = self.own_at.and_then(|n| self.owns.get(n).map(|_| ours + n)).unwrap_or(self.visual.current);
         let mut chosen = now;
         let mut ask = None;
         ui.horizontal(|ui| {
@@ -4809,7 +4864,7 @@ impl App {
             ui.add_space(12.0);
             if ui::icon_button(ui, Icon::ChevronLeft, 32.0, false).on_hover_text("Previous visualizer").clicked() { chosen = (chosen + count - 1) % count; }
             egui::ComboBox::from_id_source("visualizer_pick").width(190.0)
-                .selected_text(match self.own_at.and_then(|n| self.owns.get(n)) { Some(o) => ui::short(&o.name, 24), None => format!("{:02}  {}", chosen + 1, visualizer::NAMES[chosen]) })
+                .selected_text(visualizer_name(&self.owns, chosen))
                 .show_ui(ui, |ui| {
                     if !self.owns.is_empty() {
                         ui.label(egui::RichText::new("Yours").small().color(ui.visuals().weak_text_color()));
@@ -5387,6 +5442,13 @@ fn dj_lane(ui: &mut egui::Ui, rect: egui::Rect, total: f32, cues: &[f32], part: 
     painter.circle_filled(egui::pos2(x, rail), 5.0, accent);
 }
 
+// the name the visualizer picker shows for what it would switch to: a built-in one, or one of yours
+fn visualizer_name(owns: &[own::Own], chosen: usize) -> String {
+    let ours = visualizer::NAMES.len();
+    if chosen < ours { return format!("{:02}  {}", chosen + 1, visualizer::NAMES[chosen]); }
+    owns.get(chosen - ours).map_or_else(|| "Your visualizer".to_string(), |o| ui::short(&o.name, 24))
+}
+
 fn app_icon() -> egui::IconData {
     image::load_from_memory(include_bytes!("../assets/icon/cardify-256.png"))
         .map(|picture| {
@@ -5764,5 +5826,41 @@ mod tests {
         app.dj_clear();
         assert_eq!(app.dj_marked(), None);
         assert!(app.dj_key.is_empty() && app.dj_a_text.is_empty() && app.dj_b_text.is_empty());
+    }
+
+    #[test]
+    fn the_visualizer_picker_names_the_one_it_wraps_to() {
+        // with a visualizer of your own in the list, Previous from the first built-in wraps onto it
+        // and the picker has to name it, not read a built-in that isn't there
+        let owns = vec![own::Own { path: PathBuf::from("/nowhere/My visualizer.visual"), name: "My visualizer".into(), kind: own::Kind::Design(own::Design::default()) }];
+        let ours = visualizer::NAMES.len();
+        let last = ours - 1;
+        assert_eq!(visualizer_name(&owns, 0), "01  Liquid chrome");
+        assert_eq!(visualizer_name(&owns, last), format!("{:02}  {}", ours, visualizer::NAMES[last]));
+        assert_eq!(visualizer_name(&owns, ours), "My visualizer");
+        // an index past the end of the list still draws something rather than crashing
+        assert_eq!(visualizer_name(&owns, ours + 3), "Your visualizer");
+        assert_eq!(visualizer_name(&[], ours), "Your visualizer");
+    }
+
+    #[test]
+    fn the_last_song_and_its_place_come_back_from_the_card() {
+        let text = last_text("Folder/01 Intro.mp3", 83.456);
+        assert_eq!(text, "Folder/01 Intro.mp3\t83.46\n");
+        assert_eq!(last_from(&text), Some(("Folder/01 Intro.mp3".into(), 83.46)));
+        // anything that isn't a song and a time is left out rather than resuming something wrong
+        assert_eq!(last_from(""), None);
+        assert_eq!(last_from("nonsense"), None);
+        assert_eq!(last_from("a.mp3\tnonsense"), None);
+        assert_eq!(last_from("a.mp3\t-4"), None);
+        assert_eq!(last_from("\t5"), None);
+        // a place in the first second, or in the last two, is not worth resuming at: it starts over
+        assert_eq!(resume_at(30.0, 200.0), Some(30.0));
+        assert_eq!(resume_at(197.0, 200.0), Some(197.0));
+        assert_eq!(resume_at(0.4, 200.0), None);
+        assert_eq!(resume_at(199.0, 200.0), None);
+        assert_eq!(resume_at(5.0, 5.0), None);
+        // a song whose length isn't known keeps the place that was saved
+        assert_eq!(resume_at(199.0, 0.0), Some(199.0));
     }
 }

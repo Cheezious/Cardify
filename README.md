@@ -86,7 +86,7 @@
 <table>
   <tr>
     <td width="33%" valign="top"><h4>Library</h4>Home · Made For You · Liked songs · Recently played · Recent albums · Most played · Albums · Artists · Music videos · folders on the card · Wrapped by year · playlists with pictures · ratings (Explicit, Mild, Clean, Instrumental) and genres · search</td>
-    <td width="33%" valign="top"><h4>Playback</h4>Shuffle · repeat · 0.25x to 5x speed · 5 second skips, held to scan · number keys jump through the song · DJ mode with timestamps and repeating parts · media keys on macOS, Windows and Linux · music videos in the app, in a window, picture in picture, full screen or sound only · the visualizers, likewise · the mini player</td>
+    <td width="33%" valign="top"><h4>Playback</h4>Shuffle · repeat · 0.25x to 5x speed · 5 second skips, held to scan · number keys jump through the song · picks up the last song where you left it · DJ mode with timestamps and repeating parts · media keys on macOS, Windows and Linux · music videos in the app, in a window, picture in picture, full screen or sound only · the visualizers, likewise · the mini player</td>
     <td width="33%" valign="top"><h4>Look</h4>Studio (default), Liquid Glass (Apple's own glass on macOS 26 and later), Aurora, Ember, Mono, Spotify, Dark, Light, Midnight, Forest, Rose and Custom · nine accent swatches or any colour · glass, blur and dim in every theme · Carousel or Row on Home · your own play and pause icons · zoom with Cmd or Ctrl and plus or minus</td>
   </tr>
 </table>
@@ -106,6 +106,10 @@ They are kept in `.cardify-visualizers` in your home folder, one file each, and 
 ## Several cards
 
 Any number of memory cards and music folders can be kept in the list under **Cards** at the top of the sidebar: the open one is marked, a click opens another, right-click a row to open it or take it off the list (its files stay where they are), and **Add a card or folder...** picks another. The list is kept in `.card-player-card` in your home folder, one path per line, the open card first; a file with a single path, as older versions wrote it, loads as a list of one.
+
+## Where you left off
+
+Cardify remembers the last song you played and where it was when you closed the app. The next time the card opens, that song is back in the player bar at the same place, paused: press Play and it carries on from there. The song and the place are kept on the card, in `last.txt` inside `cardify.txt`, so each card remembers its own and they travel with it. Pausing saves the place too, and a song that had already finished starts over.
 
 ## DJ mode
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.9
+
+### New
+- Picks up where you left off. The song that was in the player bar when you closed Cardify is back there the next time the card opens, paused at the same place in the progress bar; press Play and it carries on from there. The song and the place are kept on the card, in `last.txt` inside `cardify.txt`, so each card remembers its own and they travel with it. Pausing saves the place too, and a song that had already finished starts over.
+
+### Fixed
+- Clicking Previous on the Visualizer page no longer crashes Cardify when you have a visualizer of your own; Next from the last built-in had the same crash.
+
 ## 0.2.8
 
 ### Fixed

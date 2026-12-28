@@ -624,3 +624,50 @@ came back.
 Three tests for the fixes above: the typing guard for the boxes that were missed, the arrow
 shortcuts left alone while typing, and `dj_bind` / `dj_clear` dropping the marks when the song or
 the card changes.
+
+## src/main.rs, the last song and where it was left
+
+### last.txt, last_from, last_text, resume_at, resume, save_last
+- refers-to: src/main.rs :: last_from, last_text, resume_at, App::resume, App::save_last, open, refresh, play, play_pause, progress, on_exit, check_card, forget_card
+- kind: rationale
+- logged: v0.2.9 · 27 December 2026
+
+Reopening Cardify left the player bar at "Nothing playing" even though the card remembered what
+had been played (`recent.txt`), because the song in the bar and its place were only in memory.
+`last.txt` is a new section of `cardify.txt` ("song<tab>seconds") holding the last song played and
+where it was; `open` reads it and puts that song back in the bar paused at that place, and the
+first Play carries on from there. It is a section of its own, so a card from any version still
+opens and an older Cardify keeps the section as it writes, and it lives on the card, so each card
+remembers its own last song and it travels with the card.
+
+`save_last` writes it when a song starts (`play`), when playback is paused (`play_pause`) and on
+exit (`on_exit`), and writes 0 for a song whose sink is gone or empty (stopped, or ended), so a
+finished song starts over rather than resuming at its last second. `resume` holds the saved place
+while the bar shows the restored song with no sink, which is what `progress` draws the playhead
+from; `play_pause` takes it before `play` and seeks the new sink there, and `play` clears it, so
+every other way of starting a song (a row click, Play all, the DJ page, the end of a song) starts
+at the top. `resume_at` refuses a place in the first second or in the last two, so a song that was
+practically over starts again instead of ending the moment it is played. `refresh` goes through
+`open`, so it keeps the restored song's length and place when nothing was playing and clears
+`resume` when a sink survived or the song is gone; `check_card` and `forget_card` clear it with the
+rest of the player's state. The restored song also gets the queue of the page the card opens on
+(all songs when that page doesn't list it), so Next and Previous work before the first Play and the
+song after it follows on when it ends, the way it does after a click on a row; `refresh` keeps that
+queue when nothing was playing. The test `the_last_song_and_its_place_come_back_from_the_card` holds
+the file format and the rule for a place worth resuming at.
+
+## src/main.rs · the visualizer picker's left button
+
+### visualizer_name, visualizer_page
+- refers-to: src/main.rs :: visualizer_name, visualizer_page, the_visualizer_picker_names_the_one_it_wraps_to
+- kind: rationale
+- logged: v0.2.9 · 27 December 2026
+
+Clicking Previous on the Visualizer page crashed Cardify whenever there was a visualizer of your
+own in the list. The picker's selected text was worked out from `own_at` (still None on the frame
+of the click) and indexed `visualizer::NAMES[chosen]`, while the left button had already wrapped
+`chosen` from the first built-in (0) to the last own one (31 and up, past the 31 built-ins). Next
+from the last built-in (30) hit the same line. The label now comes from `visualizer_name`, which
+names a built-in for an index under `NAMES.len()` and looks anything else up in `owns`, falling
+back to "Your visualizer" for an index past the list; `now` also ignores an `own_at` with no
+visualizer behind it. The test `the_visualizer_picker_names_the_one_it_wraps_to` covers the wrap.
