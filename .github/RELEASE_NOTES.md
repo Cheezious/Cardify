@@ -1,6 +1,12 @@
 Cardify plays the music on a music card (the kind with a microSD card in it), or any music folder.
 
-**What's new in 0.2.9**
+**What's new in 0.2.10**
+
+- **Edit details, written into your files.** In any song's `•••` menu, Edit details... opens a window with its title, artist and album, and a picture to choose as its cover. Save writes them into the song's own file on the card, so Cardify and every other player show the same; an empty box removes that tag, and the cover replaces the art the file carried.
+- **Edit album.** On an album page, `•••` > Edit album... changes the album's name and cover in the files of every song on it, leaving each song's own title and artist alone.
+- **The speed comes back too.** Cardify now remembers the playback speed with the last song: the card opens at the speed you were playing at, and picking a speed saves it straight away.
+
+**What was in 0.2.9**
 
 - **Picks up where you left off.** The song that was in the player bar when you closed Cardify is back there the next time the card opens, paused at the same place in the progress bar: press Play and it carries on from there. The song and the place are kept on the card, in `last.txt` inside `cardify.txt`, so each card remembers its own and they travel with it. Pausing saves the place too, and a song that had already finished starts over.
 - **The Visualizer page no longer crashes on Previous.** With a visualizer of your own in the list, clicking the left arrow from the first built-in closed the app; Next from the last built-in did the same. Both now switch as they should.
@@ -50,13 +56,13 @@ Cardify plays the music on a music card (the kind with a microSD card in it), or
 
 | Your computer | File |
 | --- | --- |
-| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.9-macos-arm64.dmg` |
-| Windows PC | `Cardify_0.2.9_x64-setup.exe` (or the `.msi`) |
-| Windows PC, nothing installed | `Cardify-0.2.9-windows-x64-portable.zip` |
-| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.9_amd64.deb` |
-| Linux PC (most others) | `cardify_0.2.9_x86_64.AppImage` |
-| Linux PC, nothing installed | `Cardify-0.2.9-linux-x64.tar.gz` |
-| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.9-android.apk` |
+| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.10-macos-arm64.dmg` |
+| Windows PC | `Cardify_0.2.10_x64-setup.exe` (or the `.msi`) |
+| Windows PC, nothing installed | `Cardify-0.2.10-windows-x64-portable.zip` |
+| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.10_amd64.deb` |
+| Linux PC (most others) | `cardify_0.2.10_x86_64.AppImage` |
+| Linux PC, nothing installed | `Cardify-0.2.10-linux-x64.tar.gz` |
+| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.10-android.apk` |
 
 **The first time on a Mac.** Cardify is signed ad hoc, not by Apple, so macOS may say it "can't be opened" or "is damaged". After dragging it to Applications, paste this into Terminal once:
 

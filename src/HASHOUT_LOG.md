@@ -671,3 +671,47 @@ from the last built-in (30) hit the same line. The label now comes from `visuali
 names a built-in for an index under `NAMES.len()` and looks anything else up in `owns`, falling
 back to "Your visualizer" for an index past the list; `now` also ignores an `own_at` with no
 visualizer behind it. The test `the_visualizer_picker_names_the_one_it_wraps_to` covers the wrap.
+
+## src/main.rs, the speed and editing the details
+
+### last.txt with the speed, save_last
+- refers-to: src/main.rs :: last_from, last_text, save_last, open; speed ComboBox
+- kind: rationale
+- logged: v0.2.10 · 28 December 2026
+
+`last.txt` gained a third column, the playback speed: "song<tab>seconds<tab>speed". A two-column
+file from 0.2.9 reads as 1x and a speed outside 0.25 to 5 is clamped to that range, so old cards
+still open. `open` puts the speed back into the player along with the song and its place, and the
+speed box in the player bar calls `save_last` when a speed is picked, so the speed comes back on
+the next launch and when the card is opened again. `save_last` writes a line with an empty song
+key when nothing is in the bar, so a speed picked before any song is kept too, and it returns
+early when no card is open, because with an empty root `card_write` would have written
+`cardify.txt` into the working directory. When the sink is gone but a place is remembered
+(`resume`), it writes that place instead of 0: picking a speed on the restored song before pressing
+Play no longer loses where it was.
+
+### Edit details and Edit album: Edit, edit_song, edit_album, apply_edit, edit_window, write_tags
+- refers-to: src/main.rs :: Edit, App::edit, edit_song, edit_album, apply_edit, edit_window, write_tags, save_tags; song ••• menu; album ••• menu; typing
+- kind: rationale
+- logged: v0.2.10 · 28 December 2026
+
+Before, the only way to write a title, artist or album into a song's file was the Tags to check
+page, which lists only songs missing a tag, and the only cover that went into a file was the one
+from the Cover fold. Every song's ••• menu now has **Edit details...**, a window with Title, Artist
+and Album boxes and **Choose a picture...** for the cover; **Save** writes them into the song's own
+file on the card with lofty (`write_tags`), and the picture with `write_art`, the same calls the
+other two places already used, so the change is in the file itself and not only in Cardify. An
+empty box removes that tag, as on the Tags to check page. On an album page, ••• > **Edit album...**
+opens the same window with only Album and Cover, and applies them to every song of that album;
+`write_tags` takes each tag as an `Option` so the album edit leaves every song's own title and
+artist tag alone (writing the file-stem fallback of an untagged song as its title would have been
+a change the user never asked for). The songs an edit is for are kept by their key, not by their
+index, so a card that changed while the window was open cannot write to another song, and an edit
+whose songs are all gone says so. After saving, the album's songs are re-read through `tags`, a
+hand move to another album is dropped from `albums.txt`, the artist list is split again, the cover
+cache is cleared, the media title is re-sent (`reported`), a chosen cover drops the song's
+`covers.txt` pick so it is not overridden on the next load, the video clips are matched again (they
+use song names) and an album page you are on follows the album to its new name. `open` and
+`check_card` close the window. The three boxes are in `typing`, so Space, digits and the arrow
+shortcuts stay in the box while it is focused. `the_edit_details_window_draws_for_a_song_and_for_an_album`
+draws the window for a song and for an album without a screen.

@@ -109,7 +109,11 @@ Any number of memory cards and music folders can be kept in the list under **Car
 
 ## Where you left off
 
-Cardify remembers the last song you played and where it was when you closed the app. The next time the card opens, that song is back in the player bar at the same place, paused: press Play and it carries on from there. The song and the place are kept on the card, in `last.txt` inside `cardify.txt`, so each card remembers its own and they travel with it. Pausing saves the place too, and a song that had already finished starts over.
+Cardify remembers the last song you played, where it was and the speed it was playing at when you closed the app. The next time the card opens, that song is back in the player bar at the same place and speed, paused: press Play and it carries on from there. The song, the place and the speed are kept on the card, in `last.txt` inside `cardify.txt`, so each card remembers its own and they travel with it. Pausing saves the place too, and a song that had already finished starts over.
+
+## Editing details
+
+Any song's `•••` menu has **Edit details...**: title, artist, album and a cover picture. **Save** writes them into the song's own file on the card, so Cardify and every other player show the same; an empty box removes that tag. On an album page, `•••` > **Edit album...** changes the album's name and cover in every song of that album and leaves each song's title and artist alone. A locked or read-only card is reported and nothing is changed.
 
 ## DJ mode
 

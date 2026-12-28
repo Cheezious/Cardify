@@ -56,6 +56,16 @@ enum SpotifyDone {
     SignedIn(Result<(String, String), String>),
 }
 
+// the Edit details window: the songs (by key) or album it is for, and what its boxes hold
+struct Edit {
+    songs: Vec<String>,
+    whole_album: bool,
+    title: String,
+    artist: String,
+    album: String,
+    cover: Option<Vec<u8>>,
+}
+
 // which of the three tags a song's file has none of (see `missing_text`)
 const NO_NAME: u8 = 1;
 const NO_ARTIST: u8 = 2;
@@ -193,15 +203,18 @@ fn loops_text(loops: &HashMap<String, Vec<(f32, f32)>>) -> String {
     lines.into_iter().map(|line| line + "\n").collect()
 }
 
-// the song that was playing last and where it was (last.txt: "song<tab>seconds"), so the next launch resumes it
-fn last_from(text: &str) -> Option<(String, f32)> {
-    let (key, at) = text.lines().next()?.split_once('\t')?;
-    let at = at.trim().parse::<f32>().ok().filter(|a| a.is_finite() && *a >= 0.0)?;
-    (!key.is_empty()).then(|| (key.to_string(), at))
+// the song in the player bar, where it was and how fast it played (last.txt: "song<tab>seconds<tab>speed"),
+// so the next launch resumes it; a two-column file from before the speed was kept reads as 1x
+fn last_from(text: &str) -> Option<(String, f32, f32)> {
+    let mut parts = text.lines().next()?.split('\t');
+    let key = parts.next()?.trim();
+    let at = parts.next()?.trim().parse::<f32>().ok().filter(|a| a.is_finite() && *a >= 0.0)?;
+    let speed = parts.next().and_then(|s| s.trim().parse::<f32>().ok()).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(1.0);
+    Some((key.to_string(), at, speed.clamp(0.25, 5.0)))
 }
 
-fn last_text(key: &str, at: f32) -> String {
-    format!("{key}\t{:.2}\n", at.max(0.0))
+fn last_text(key: &str, at: f32, speed: f32) -> String {
+    format!("{key}\t{:.2}\t{:.2}\n", at.max(0.0), speed.clamp(0.25, 5.0))
 }
 
 // a place worth resuming at: not the first second, and not the last couple, which would end the song at once
@@ -381,6 +394,7 @@ fn typing(ctx: &egui::Context, fixes: &HashMap<String, (String, String, String)>
             || f == egui::Id::new("spotify_link") || f == egui::Id::new("spotify_client") || f == egui::Id::new("dj_time")
             || f == egui::Id::new("dj_a") || f == egui::Id::new("dj_b") || f == egui::Id::new("video_find")
             || f == egui::Id::new("settings_spotify_client") || f == egui::Id::new("own_name") || f == egui::Id::new("own_code")
+            || f == egui::Id::new("edit_title") || f == egui::Id::new("edit_artist") || f == egui::Id::new("edit_album")
             || fixes.keys().any(|k| f == egui::Id::new(("fix_name", k)) || f == egui::Id::new(("fix_artist", k)) || f == egui::Id::new(("fix_album", k)))
     }))
 }
@@ -1083,6 +1097,8 @@ struct App {
     clips: Vec<Clip>,
     // the review page's new name, artist and album for a song, by the song's key
     fixes: HashMap<String, (String, String, String)>,
+    // the Edit details window, open while the user is changing a song's or an album's tags or cover
+    edit: Option<Edit>,
     // the video whose Remove button was pressed, waiting for it to be confirmed
     removing: Option<String>,
     // "Some (3) songs have no tags - view them?" until you look at them or put it away
@@ -1128,7 +1144,7 @@ impl App {
             _stream: stream, handle, sink: None, root: card, songs: vec![], covers: HashMap::new(),
             art_picks: HashMap::new(), icons: HashMap::new(), playlist_icons: HashMap::new(), rename_text: String::new(), rename_for: String::new(), spotify_links: HashMap::new(), linked: None, spotify_text: String::new(), spotify_rx, spotify_tx, client_id, token, login_open: false, link_for: None, show_missing: false, liked: HashSet::new(), view: View::All, suggestions: vec![], suggest_sig: (0, 0, 0, 0, 0), suggest_nonce: 0, colours: load_colours(), look: load_look(), show_colours: false, settings_tab: 0, ffmpeg_at: None, video_pick: None, prefs: load_prefs(), tap: visualizer::tap(), visual: visualizer::Visualizer::new(load_prefs().visualizer), owns: own::all(), own_at: own::find(&load_prefs().own_visualizer), own_edit: false, own_dirty: false, own_delete: false, own_note: String::new(), own_pics: HashMap::new(), own_ground: None, show_about: false, thumbs: HashMap::new(), search: String::new(), length: 0.0, seek_len: 0.0, last_seek: None, resume: None, playlists: BTreeMap::new(), playlist_order: vec![], side_sel: None, side_rename: None, side_text: String::new(), new_name: String::new(), moves: HashMap::new(), move_text: String::new(), genres: HashMap::new(), genre_text: String::new(), album_artist: String::new(),
             theme: load_theme(), queue: vec![],
-            now: None, shuffle: false, repeat: false, cues: HashMap::new(), loops: HashMap::new(), dj_a: None, dj_b: None, dj_on: false, dj_time: String::new(), dj_a_text: String::new(), dj_b_text: String::new(), dj_len: (String::new(), 0.0), dj_key: String::new(), volume: 0.8, speed: 1.0, scan: None, scanned: false, media_hold: None, glow: None, controls_w: 0.0, right_w: 0.0, videos: HashMap::new(), clips: vec![], fixes: HashMap::new(), removing: None, untagged: None, video_tx, video_rx,
+            now: None, shuffle: false, repeat: false, cues: HashMap::new(), loops: HashMap::new(), dj_a: None, dj_b: None, dj_on: false, dj_time: String::new(), dj_a_text: String::new(), dj_b_text: String::new(), dj_len: (String::new(), 0.0), dj_key: String::new(), volume: 0.8, speed: 1.0, scan: None, scanned: false, media_hold: None, glow: None, controls_w: 0.0, right_w: 0.0, videos: HashMap::new(), clips: vec![], fixes: HashMap::new(), edit: None, removing: None, untagged: None, video_tx, video_rx,
             status: "Insert your card, then open it.".into(),
         }
     }
@@ -1308,6 +1324,7 @@ impl App {
                 self.linked = None;
                 self.fixes.clear();
                 self.removing = None;
+                self.edit = None;
                 self.untagged = None;
                 self.view = View::All;
                 self.missing = false;
@@ -1381,6 +1398,7 @@ impl App {
                     self.linked = None;
                     self.fixes.clear();
                     self.removing = None;
+                    self.edit = None;
                     self.dj_clear();
                     self.view = View::All;
                     self.status = "Card removed.".into();
@@ -1518,6 +1536,7 @@ impl App {
         self.dj_clear();
         self.fixes.clear();
         self.removing = None;
+        self.edit = None;
         self.songs = walkdir::WalkDir::new(&root)
             .sort_by_file_name()
             .into_iter()
@@ -1579,7 +1598,8 @@ impl App {
         self.clips = self.find_clips();
         self.cues = cues_from(&card_text(&root, "cues.txt").unwrap_or_default());
         self.loops = loops_from(&card_text(&root, "loops.txt").unwrap_or_default());
-        if let Some((key, at)) = last_from(&card_text(&root, "last.txt").unwrap_or_default()) {
+        if let Some((key, at, speed)) = last_from(&card_text(&root, "last.txt").unwrap_or_default()) {
+            self.speed = speed;
             if let Some(i) = self.songs.iter().position(|s| s.key == key) {
                 let total = lofty::read_from_path(&self.songs[i].path).map_or(0.0, |f| f.properties().duration().as_secs_f32());
                 self.now = Some(i);
@@ -1661,14 +1681,20 @@ impl App {
         }
     }
 
-    // remembers the song in the player bar and where it is, so the next launch shows it there
+    // remembers the song in the player bar, where it is and the speed, so the next launch shows it there
     fn save_last(&mut self) {
-        let Some(i) = self.now else { return };
-        let at = if self.sink.as_ref().is_some_and(|s| !s.empty()) {
-            let heard = self.heard();
-            if self.length > 0.0 { heard.min(self.length) } else { heard }
-        } else { 0.0 };
-        let _ = card_write(&self.root, "last.txt", last_text(&self.songs[i].key, at));
+        if self.root.as_os_str().is_empty() { return; }
+        let (key, at) = match self.now.and_then(|i| self.songs.get(i)) {
+            Some(song) => {
+                let at = if self.sink.as_ref().is_some_and(|s| !s.empty()) {
+                    let heard = self.heard();
+                    if self.length > 0.0 { heard.min(self.length) } else { heard }
+                } else { self.resume.unwrap_or(0.0) };
+                (song.key.clone(), at)
+            }
+            None => (String::new(), 0.0),
+        };
+        let _ = card_write(&self.root, "last.txt", last_text(&key, at, self.speed));
     }
 
     fn reopen_sound(&mut self) {
@@ -3168,28 +3194,30 @@ impl App {
         clips
     }
 
-    // writes a name, artist or album into the song's file, so the card keeps it
-    fn save_tags(&mut self, i: usize, name: &str, artist: &str, album: &str) {
-        let edit = || -> Result<(), lofty::error::LoftyError> {
-            let path = self.songs[i].path.clone();
-            let mut file = lofty::read_from_path(&path)?;
-            let tag_type = file.primary_tag_type();
-            if file.tag(tag_type).is_none() {
-                file.insert_tag(lofty::tag::Tag::new(tag_type));
-            }
-            let tag = file.tag_mut(tag_type)
-                .ok_or_else(|| lofty::error::LoftyError::new(lofty::error::ErrorKind::UnsupportedTag))?;
-            // an empty box means "no tag", so the song shows up here again if that is what it needs
-            let (name, artist, album) = (name.trim(), artist.trim(), album.trim());
-            if name.is_empty() { tag.remove_title(); } else { tag.set_title(name.to_string()); }
-            if artist.is_empty() { tag.remove_artist(); } else { tag.set_artist(artist.to_string()); }
-            if album.is_empty() { tag.remove_album(); } else { tag.set_album(album.to_string()); }
-            file.save_to_path(&path, lofty::config::WriteOptions::default())
-        };
-        if let Err(e) = edit() {
-            self.status = format!("Couldn't save the tags: {e}");
-            return;
+    // writes a name, artist or album into the song's file, so the card keeps it; None leaves that tag alone
+    fn write_tags(&mut self, i: usize, name: Option<&str>, artist: Option<&str>, album: Option<&str>) -> Result<(), lofty::error::LoftyError> {
+        let path = self.songs[i].path.clone();
+        let mut file = lofty::read_from_path(&path)?;
+        let tag_type = file.primary_tag_type();
+        if file.tag(tag_type).is_none() {
+            file.insert_tag(lofty::tag::Tag::new(tag_type));
         }
+        let tag = file.tag_mut(tag_type)
+            .ok_or_else(|| lofty::error::LoftyError::new(lofty::error::ErrorKind::UnsupportedTag))?;
+        // an empty box means "no tag", so the song shows up here again if that is what it needs
+        if let Some(name) = name {
+            let name = name.trim();
+            if name.is_empty() { tag.remove_title(); } else { tag.set_title(name.to_string()); }
+        }
+        if let Some(artist) = artist {
+            let artist = artist.trim();
+            if artist.is_empty() { tag.remove_artist(); } else { tag.set_artist(artist.to_string()); }
+        }
+        if let Some(album) = album {
+            let album = album.trim();
+            if album.is_empty() { tag.remove_album(); } else { tag.set_album(album.to_string()); }
+        }
+        file.save_to_path(&path, lofty::config::WriteOptions::default())?;
         // what the player shows comes from the card, so read the file again
         let song = &mut self.songs[i];
         let folder = song.folder.clone();
@@ -3214,7 +3242,122 @@ impl App {
             let left = self.songs.iter().filter(|s| s.missing != 0).count();
             self.untagged = Some(left);
         }
-        self.status = format!("Saved tags for {}", self.songs[i].name);
+        Ok(())
+    }
+
+    fn save_tags(&mut self, i: usize, name: &str, artist: &str, album: &str) {
+        match self.write_tags(i, Some(name), Some(artist), Some(album)) {
+            Ok(()) => self.status = format!("Saved tags for {}", self.songs[i].name),
+            Err(e) => self.status = format!("Couldn't save the tags: {e}"),
+        }
+    }
+
+    fn edit_song(&mut self, i: usize) {
+        let s = &self.songs[i];
+        self.edit = Some(Edit { songs: vec![s.key.clone()], whole_album: false, title: s.name.clone(), artist: s.artist.clone(), album: s.album.0.clone(), cover: None });
+    }
+
+    fn edit_album(&mut self, id: &AlbumId) {
+        let songs: Vec<String> = self.songs.iter().filter(|s| &s.album == id).map(|s| s.key.clone()).collect();
+        if songs.is_empty() { return; }
+        self.edit = Some(Edit { songs, whole_album: true, title: String::new(), artist: String::new(), album: id.0.clone(), cover: None });
+    }
+
+    fn apply_edit(&mut self, edit: Edit) {
+        let found: Vec<usize> = edit.songs.iter().filter_map(|k| self.songs.iter().position(|s| &s.key == k)).collect();
+        if found.is_empty() {
+            self.status = "That song isn't on the card anymore.".into();
+            return;
+        }
+        let mut failed = None;
+        for i in found {
+            let written = if edit.whole_album {
+                self.write_tags(i, None, None, Some(&edit.album))
+            } else {
+                self.write_tags(i, Some(&edit.title), Some(&edit.artist), Some(&edit.album))
+            };
+            if let Err(e) = written {
+                failed = Some(e.to_string());
+                continue;
+            }
+            if let Some(bytes) = &edit.cover {
+                if let Some(art) = write_art(&self.songs[i].path, bytes) {
+                    let key = self.songs[i].key.clone();
+                    self.songs[i].art = art;
+                    if self.art_picks.remove(&key).is_some() { self.save_art_picks(); }
+                } else {
+                    failed = Some("the cover couldn't be written".into());
+                }
+            }
+        }
+        self.covers.clear();
+        self.clips = self.find_clips();
+        if edit.whole_album {
+            if let View::Album(old) = self.view.clone() {
+                if let Some(song) = edit.songs.iter().find_map(|k| self.songs.iter().find(|s| &s.key == k)) {
+                    if song.album != old { self.view = View::Album(song.album.clone()); }
+                }
+            }
+        }
+        self.status = match failed {
+            Some(e) => format!("Couldn't save the details: {e}"),
+            None if edit.whole_album => "Album saved into its songs' files".into(),
+            None => "Details saved into the song's file".into(),
+        };
+    }
+
+    // the Edit details window: writes the title, artist, album and cover into the song's own file on the card
+    fn edit_window(&mut self, ctx: &egui::Context) {
+        let Some(mut edit) = self.edit.take() else { return };
+        let mut open = true;
+        let mut save = false;
+        let mut cancel = false;
+        let mut pick = false;
+        ui::dialog(ctx, if edit.whole_album { "Edit album" } else { "Edit details" }, &mut open, 420.0, |ui| {
+            let field = |ui: &mut egui::Ui, label: &str, text: &mut String, id: &str| {
+                ui.horizontal(|ui| {
+                    ui.add_sized([54.0, 24.0], egui::Label::new(label));
+                    ui.add(egui::TextEdit::singleline(text).id(egui::Id::new(id)).desired_width(300.0));
+                });
+            };
+            if !edit.whole_album {
+                field(ui, "Title", &mut edit.title, "edit_title");
+                field(ui, "Artist", &mut edit.artist, "edit_artist");
+            }
+            field(ui, "Album", &mut edit.album, "edit_album");
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.add_sized([54.0, 24.0], egui::Label::new("Cover"));
+                if ui::pill(ui, Some(Icon::Upload), "Choose a picture...", false).on_hover_text("A jpg or png from this Mac, written into the song's file, replacing the art it carries").clicked() { pick = true; }
+                if edit.cover.is_some() && ui.button("No cover change").clicked() { edit.cover = None; }
+            });
+            if edit.cover.is_some() {
+                ui.label(egui::RichText::new("A new cover is chosen. It is written into the file when you press Save.").size(12.5).color(ui.visuals().weak_text_color()));
+            }
+            ui.add_space(4.0);
+            let note = if edit.whole_album { format!("Saved into the file of each of the {} songs in this album on the card. An empty box removes that tag.", edit.songs.len()) }
+                else { "Saved into the song's file on the card, so every player shows the same. An empty box removes that tag.".to_string() };
+            ui.label(egui::RichText::new(note).size(12.0).color(ui.visuals().weak_text_color()));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui::pill(ui, Some(Icon::Check), "Save", true).clicked() { save = true; }
+                if ui::pill(ui, None, "Cancel", false).clicked() { cancel = true; }
+            });
+        });
+        if pick {
+            if let Some(src) = rfd::FileDialog::new().add_filter("Image", &["jpg", "jpeg", "png"]).pick_file() {
+                match fs::read(&src) {
+                    Ok(bytes) if decode_cover(bytes.clone()).is_some() => edit.cover = Some(bytes),
+                    Ok(_) => self.status = "That file isn't a picture the player can read.".into(),
+                    Err(e) => self.status = format!("Couldn't read that picture: {e}"),
+                }
+            }
+        }
+        if save {
+            self.apply_edit(edit);
+        } else if open && !cancel {
+            self.edit = Some(edit);
+        }
     }
 
     // the review page: songs on the card whose file has no name, artist or album tag
@@ -3634,6 +3777,7 @@ impl App {
         let (mut clicked, mut like) = (None, None);
         let mut pause_now = false;
         let mut video_action: Option<(usize, VideoAction)> = None;
+        let mut edit_song = None;
         // show_rows only draws what is on screen, so big cards stay smooth
         let height = 46.0;
         let area = egui::ScrollArea::vertical().auto_shrink(false);
@@ -3705,6 +3849,8 @@ impl App {
                         }
                     }).response.on_hover_text("Add to a playlist");
                     ui.menu_button(egui::RichText::new("•••").size(15.0), |ui| {
+                        if ui.button("Edit details...").on_hover_text("Title, artist, album and cover, written into the song's file").clicked() { edit_song = Some(i); ui.close_menu(); }
+                        ui.separator();
                         self.label_menu(ui, song_key.clone(), false);
                         ui.separator();
                         if fold_row(ui, "Genre", "genre") { self.genre_body(ui, song_key.clone()); }
@@ -3775,6 +3921,7 @@ impl App {
             area.show_rows(ui, height, list.len(), rows);
         }
         if let Some(i) = like { self.toggle_like(i); }
+        if let Some(i) = edit_song { self.edit_song(i); }
         match video_action {
             Some((i, VideoAction::Import)) => self.import_video(i),
             Some((i, VideoAction::Watch)) => self.watch_video(i),
@@ -4068,6 +4215,7 @@ impl eframe::App for App {
         if add_video { self.pick_video(); }
         self.video_window(ctx);
         self.drop_window(ctx);
+        self.edit_window(ctx);
         if pick_picture {
             if let Some(path) = upload_backgrounds() {
                 self.prefs.backdrop = ui::Backdrop::Picture(path);
@@ -4371,6 +4519,7 @@ impl eframe::App for App {
                             for x in [0.25_f32, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 5.0] {
                                 if ui.selectable_value(&mut self.speed, x, format!("{x}x")).clicked() {
                                     if let Some(s) = &self.sink { s.set_speed(x); }
+                                    self.save_last();
                                 }
                             }
                         }).response.on_hover_text("Playback speed");
@@ -5333,6 +5482,7 @@ impl App {
                 if ui::icon_button(ui, Icon::Close, 30.0, false).on_hover_text("Close album (Esc)").clicked() || escape { self.view = View::Albums; }
                 let songs: Vec<usize> = { let mut l = self.visible(); l.retain(|&i| self.songs[i].album == id); l };
                 let by = self.songs.iter().find(|s| s.album == id).map(|s| s.artist.clone()).unwrap_or_default();
+                let mut edit_album = false;
                 ui.horizontal(|ui| {
                     let size = egui::vec2(168.0, 168.0);
                     match &art {
@@ -5354,13 +5504,16 @@ impl App {
                             if let Some(l) = self.labels.get(&album_key) { badge(ui, l); }
                             ui::quiet_buttons(ui);
                             ui.menu_button(egui::RichText::new("•••").size(16.0), |ui| {
+                                if ui.button("Edit album...").on_hover_text("Album name and cover, written into every song's file").clicked() { edit_album = true; ui.close_menu(); }
+                                ui.separator();
                                 self.label_menu(ui, album_key.clone(), true);
                                 ui.separator();
                                 if fold_row(ui, "Genre", "genre") { self.genre_body(ui, album_key.clone()); }
-                            }).response.on_hover_text("Rating and genre");
+                            }).response.on_hover_text("Details, rating and genre");
                         });
                     });
                 });
+                if edit_album { self.edit_album(&id); }
                 ui.add_space(8.0);
                 // an album whose files carry more than one picture, so it is clear why its
                 // songs look different from each other and where each picture comes from
@@ -5845,15 +5998,20 @@ mod tests {
 
     #[test]
     fn the_last_song_and_its_place_come_back_from_the_card() {
-        let text = last_text("Folder/01 Intro.mp3", 83.456);
-        assert_eq!(text, "Folder/01 Intro.mp3\t83.46\n");
-        assert_eq!(last_from(&text), Some(("Folder/01 Intro.mp3".into(), 83.46)));
-        // anything that isn't a song and a time is left out rather than resuming something wrong
+        let text = last_text("Folder/01 Intro.mp3", 83.456, 1.25);
+        assert_eq!(text, "Folder/01 Intro.mp3\t83.46\t1.25\n");
+        assert_eq!(last_from(&text), Some(("Folder/01 Intro.mp3".into(), 83.46, 1.25)));
+        // a file from before the speed was kept reads as 1x, and a speed stays in the range the player offers
+        assert_eq!(last_from("a.mp3\t12.5\n"), Some(("a.mp3".into(), 12.5, 1.0)));
+        assert_eq!(last_from("a.mp3\t12.5\t99\n"), Some(("a.mp3".into(), 12.5, 5.0)));
+        assert_eq!(last_from("a.mp3\t12.5\tnonsense\n"), Some(("a.mp3".into(), 12.5, 1.0)));
+        // no song, just the speed: kept, so a speed picked before any song is back next time
+        assert_eq!(last_from("\t0.00\t0.75\n"), Some((String::new(), 0.0, 0.75)));
+        // anything that isn't a time is left out rather than resuming something wrong
         assert_eq!(last_from(""), None);
         assert_eq!(last_from("nonsense"), None);
         assert_eq!(last_from("a.mp3\tnonsense"), None);
         assert_eq!(last_from("a.mp3\t-4"), None);
-        assert_eq!(last_from("\t5"), None);
         // a place in the first second, or in the last two, is not worth resuming at: it starts over
         assert_eq!(resume_at(30.0, 200.0), Some(30.0));
         assert_eq!(resume_at(197.0, 200.0), Some(197.0));
@@ -5862,5 +6020,37 @@ mod tests {
         assert_eq!(resume_at(5.0, 5.0), None);
         // a song whose length isn't known keeps the place that was saved
         assert_eq!(resume_at(199.0, 0.0), Some(199.0));
+    }
+
+    #[test]
+    fn the_edit_details_window_draws_for_a_song_and_for_an_album() {
+        // the window is drawn every frame while it is open and holds what was typed, so a song and
+        // an album each get a frame with the boxes filled in from the card
+        let mut app = App::new();
+        app.songs = vec![song("Chorus", "Some Body", &["Some Body"]), song("Verse", "Some Body", &["Some Body"])];
+        app.songs[0].key = "Chorus.mp3".into();
+        app.songs[1].key = "Verse.mp3".into();
+        app.songs[0].album = ("Record".into(), "Group".into());
+        app.songs[1].album = ("Record".into(), "Group".into());
+        let ctx = egui::Context::default();
+        ctx.set_fonts(ui::font_definitions());
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 800.0));
+        let mut frame = |app: &mut App| {
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let _ = ctx.run(input, |ctx| app.edit_window(ctx));
+        };
+        app.edit_song(0);
+        frame(&mut app);
+        frame(&mut app);
+        let edit = app.edit.as_ref().expect("the window stays open while it is drawn");
+        assert!(!edit.whole_album);
+        assert_eq!((edit.title.as_str(), edit.artist.as_str(), edit.album.as_str()), ("Chorus", "Some Body", "Record"));
+        app.edit = None;
+        app.edit_album(&("Record".into(), "Group".into()));
+        frame(&mut app);
+        let edit = app.edit.as_ref().expect("the album window stays open while it is drawn");
+        assert!(edit.whole_album);
+        assert_eq!(edit.songs.len(), 2);
+        assert_eq!(edit.album, "Record");
     }
 }

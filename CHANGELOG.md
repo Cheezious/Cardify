@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.10
+
+### New
+- Edit details: in any song's `•••` menu, Edit details... opens a window with its title, artist and album, and a picture to choose as its cover. Save writes them into the song's own file on the card, so Cardify and every other player show the same, and an empty box removes that tag. The cover is written into the file too, replacing the art it carried.
+- Edit album: on an album page, `•••` > Edit album... changes the album's name and cover in the files of every song on it, leaving each song's own title and artist alone.
+- The playback speed is remembered with the last song: the card opens at the speed you were playing at, and picking a speed saves it straight away.
+
 ## 0.2.9
 
 ### New
