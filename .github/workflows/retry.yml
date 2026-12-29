@@ -1,0 +1,35 @@
+name: Retry
+
+# GitHub gives a job 15 minutes to be picked up by a runner and then cancels it
+# with "The job was not acquired by Runner of type hosted" when a platform's
+# queue is long (macOS arm64 most often). That cancellation says nothing about
+# the code, so a CI run that failed only for that reason is started again once.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.run_attempt < 3 &&
+      (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Start the CI run again when only the queue cancelled it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          queued_cancelled=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0)] | length')
+          failed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.conclusion == "failure")] | length')
+          echo "cancelled before starting: $queued_cancelled, failed: $failed"
+          if [ "$queued_cancelled" -gt 0 ] && [ "$failed" -eq 0 ]; then
+            gh run rerun "$RUN" --failed -R "$GITHUB_REPOSITORY"
+          fi

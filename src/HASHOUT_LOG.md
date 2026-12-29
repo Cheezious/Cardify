@@ -786,3 +786,24 @@ writes to a folder that doesn't exist and checks no spare appears.
 card's "playlist covers" folder; it now goes through `drop_icon_file`, as replacing an icon does,
 and clears `link_for` and `rename_for` when they still named it, so the Spotify window doesn't
 stay open on a playlist that is gone.
+
+## .github/workflows/retry.yml · a job cancelled while queued
+
+### retry
+- refers-to: .github/workflows/retry.yml
+- kind: rationale
+- logged: v0.2.11 · 29 December 2026
+
+GitHub gives a job 15 minutes to be picked up by a runner and then cancels it with "The job was
+not acquired by Runner of type hosted even after multiple attempts". When the macOS arm64 queue is
+long, the macOS job is the one this happens to: CI on `7911e46` failed that way on 29 December
+(the only job cancelled, with no steps run, while the others passed in under five minutes), and
+it had happened to the release build of 0.2.9 and 0.2.10 and was the reason each release had to be
+rerun by hand. The code was fine every time.
+
+`retry.yml` listens for a CI run that completed as a failure or cancelled and reads its jobs. When
+the only thing wrong is a job that was cancelled before starting (no steps), on a push, it starts
+the failed jobs of that run again with `gh run rerun --failed`, at most twice (the run's attempt
+number is under 3). A real failure leaves the run alone, so a broken push is not rerun. The one
+place a job is cancelled without a failure is a superseded run from `concurrency`; that only
+happens on a newer push, whose own run the retry would be for, so no guard is needed for it here.
