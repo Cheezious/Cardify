@@ -737,3 +737,52 @@ starts no second CI run, and `passed` waits for the CI run of the commit to fini
 completes with success, and falls back to building here when there is no run after three minutes,
 when the run failed, or when it hasn't finished in 45 minutes. The release push therefore waits
 for the run the push to main started and publishes its packages, and each package is built once.
+
+## src/main.rs and src/ui.rs · saving a cover as a picture
+
+### cover_file, save_cover, Icon::Save; the album page button and the Cover fold
+- refers-to: src/main.rs :: cover_file, save_cover, cover_body, main_page (View::Album); src/ui.rs :: Icon::Save; src/android.rs :: rfd::FileDialog::set_file_name, save_file
+- kind: rationale
+- logged: v0.2.11 · 28 December 2026
+
+The cover the app shows for a song or an album could be changed but not kept: there was no way to
+write it out as a picture. The album page now has a Save cover... pill beside Play and Shuffle, and
+a song's ••• > Cover fold has Save this cover as a picture..., both calling `save_cover`. It takes
+the picture the song shows, `cover_bytes` of a song with that art (so a cover picked from another
+song, or an image in the folder, saves as the app shows it), and writes those bytes unchanged to a
+file the user picks with the desktop save dialog. `cover_file` makes the suggested name from the
+album or song name with the characters a file name can't hold turned into spaces, and the
+extension from the bytes themselves (`image::guess_format`), with jpg for anything it doesn't name,
+so a png is saved as .png and not as a .jpg that isn't one; the dialog's filter is that format
+too. When the bytes are missing (no cover) the status line says so. The icon is `Icon::Save`, an
+arrow down into a tray, drawn in `ui::paint` like the rest. The Android rfd stand-in gained
+`set_file_name` and `save_file` (which returns None), so the same code compiles there.
+`a_cover_is_saved_under_its_own_name_and_format` holds the naming and the extension rule.
+
+## src/main.rs · Enter in the new playlist box, spare store while the card is out, a deleted playlist's icon
+
+### the new playlist box, store_save, save_last, delete_playlist
+- refers-to: src/main.rs :: update (sidebar "New playlist"), store_save, save_last, delete_playlist, enter_in_the_new_playlist_box_counts_before_the_box_is_drawn, a_card_that_is_not_there_is_not_saved_as_a_spare
+- kind: rationale
+- logged: v0.2.11 · 28 December 2026
+
+Three bugs found reading the 0.2.10 code. In the sidebar's New playlist box, Enter was checked
+after the box had been drawn, but a single-line TextEdit drops its focus on Enter while it draws
+itself (`surrender_focus`), so `has_focus` was already false and the key was never seen: typing a
+name and pressing Enter did nothing. The check now runs before the box is drawn; the test
+`enter_in_the_new_playlist_box_counts_before_the_box_is_drawn` fails on the old order and also
+checks that the box really does lose focus.
+
+`store_save` fell back to the spare store whenever the card write failed. When the card was out,
+`save_last` (the pause on the way out, or the exit itself) wrote `last.txt` alone into the spare
+store, and the next launch, with the card back, preferred that spare over the card's `cardify.txt`
+because it existed: every playlist, like, label and play count on the card was replaced by the
+one last song. `store_save` now returns an error when the card's folder isn't there instead of
+writing a spare, and `save_last` does nothing while the card is missing; the spare remains only
+for a card that is there but locked or read-only. `a_card_that_is_not_there_is_not_saved_as_a_spare`
+writes to a folder that doesn't exist and checks no spare appears.
+
+`delete_playlist` removed the playlist's icon from its map but left the copied picture in the
+card's "playlist covers" folder; it now goes through `drop_icon_file`, as replacing an icon does,
+and clears `link_for` and `rename_for` when they still named it, so the Spotify window doesn't
+stay open on a playlist that is gone.

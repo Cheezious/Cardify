@@ -427,7 +427,7 @@ fn sheen(ui: &Ui, rect: Rect) {
 pub enum Icon {
     Home, Sparkle, Heart, HeartFill, Clock, Disc, Stack, Chart, Person, Film, Folder, Gift, Plus, Play, Pause, Prev, Next,
     Back, Forward, Stop, Shuffle, Repeat, Volume, Search, Gear, Refresh, Card, Check, Close, Link,
-    ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Grip, Wave, Dj, PopOut, Pip, Expand, Shrink, Upload,
+    ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Grip, Wave, Dj, PopOut, Pip, Expand, Shrink, Upload, Save,
 }
 
 pub fn dialog<R>(ctx: &egui::Context, title: &str, open: &mut bool, width: f32, add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
@@ -493,6 +493,7 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Expand => vec![line(&[(4.0, 9.5), (4.0, 4.0), (9.5, 4.0)]), line(&[(14.5, 4.0), (20.0, 4.0), (20.0, 9.5)]), line(&[(20.0, 14.5), (20.0, 20.0), (14.5, 20.0)]), line(&[(9.5, 20.0), (4.0, 20.0), (4.0, 14.5)])],
         Icon::Shrink => vec![line(&[(9.0, 3.5), (9.0, 9.0), (3.5, 9.0)]), line(&[(15.0, 3.5), (15.0, 9.0), (20.5, 9.0)]), line(&[(20.5, 15.0), (15.0, 15.0), (15.0, 20.5)]), line(&[(3.5, 15.0), (9.0, 15.0), (9.0, 20.5)])],
         Icon::Upload => vec![line(&[(12.0, 15.5), (12.0, 4.0)]), line(&[(7.0, 9.0), (12.0, 4.0), (17.0, 9.0)]), line(&[(4.0, 15.5), (4.0, 20.0), (20.0, 20.0), (20.0, 15.5)])],
+        Icon::Save => vec![line(&[(12.0, 4.0), (12.0, 14.5)]), line(&[(7.0, 9.5), (12.0, 14.5), (17.0, 9.5)]), line(&[(4.0, 15.5), (4.0, 20.0), (20.0, 20.0), (20.0, 15.5)])],
         Icon::ChevronLeft => vec![line(&[(14.5, 5.5), (8.0, 12.0), (14.5, 18.5)])],
         Icon::ChevronRight => vec![line(&[(9.5, 5.5), (16.0, 12.0), (9.5, 18.5)])],
         Icon::ChevronUp => vec![line(&[(5.5, 14.5), (12.0, 8.0), (18.5, 14.5)])],

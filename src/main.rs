@@ -290,6 +290,21 @@ fn write_art(path: &Path, bytes: &[u8]) -> Option<u64> {
     Some(art_of(path))
 }
 
+// the name a saved cover gets: the name it was saved under, cleaned of path characters, with the file's own extension
+fn cover_file(bytes: &[u8], name: &str) -> String {
+    let ext = match image::guess_format(bytes) {
+        Ok(image::ImageFormat::Png) => "png",
+        Ok(image::ImageFormat::Gif) => "gif",
+        Ok(image::ImageFormat::WebP) => "webp",
+        Ok(image::ImageFormat::Bmp) => "bmp",
+        _ => "jpg",
+    };
+    let safe: String = name.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).collect();
+    let safe: String = safe.split_whitespace().collect::<Vec<_>>().join(" ");
+    let safe = safe.trim_matches('.');
+    format!("{}.{ext}", if safe.is_empty() { "cover".to_string() } else { safe.to_string() })
+}
+
 // a fingerprint of every song file on the card (path, size, modified time), so a change is noticed
 // without reading the files. Order doesn't matter, so no sorting is needed
 fn card_signature(root: &Path) -> u64 {
@@ -639,6 +654,9 @@ fn store_save(root: &Path, sections: &[(String, String)]) -> std::io::Result<()>
     if on_card.is_ok() {
         let _ = fs::remove_file(spare_store(root));
         return Ok(());
+    }
+    if fs::read_dir(root).is_err() {
+        return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "the card is not there"));
     }
     let kept = spare_store(root);
     if let Some(dir) = kept.parent() { fs::create_dir_all(dir)?; }
@@ -1683,7 +1701,7 @@ impl App {
 
     // remembers the song in the player bar, where it is and the speed, so the next launch shows it there
     fn save_last(&mut self) {
-        if self.root.as_os_str().is_empty() { return; }
+        if self.missing || self.root.as_os_str().is_empty() { return; }
         let (key, at) = match self.now.and_then(|i| self.songs.get(i)) {
             Some(song) => {
                 let at = if self.sink.as_ref().is_some_and(|s| !s.empty()) {
@@ -1826,6 +1844,22 @@ impl App {
         }
     }
 
+    // saves the picture a song shows (its own, or one picked from another song) as a file on this Mac
+    fn save_cover(&mut self, art: u64, name: &str) {
+        let Some(bytes) = self.songs.iter().find(|s| s.art == art).and_then(|s| cover_bytes(&s.path)) else {
+            self.status = "There is no cover here to save.".into();
+            return;
+        };
+        let file = cover_file(&bytes, name);
+        let ext = file.rsplit('.').next().unwrap_or("jpg");
+        let filter: &[&str] = match ext { "jpg" => &["jpg", "jpeg"], other => &[other] };
+        let Some(path) = rfd::FileDialog::new().add_filter("Picture", filter).set_file_name(&file).save_file() else { return };
+        match fs::write(&path, &bytes) {
+            Ok(()) => self.status = format!("Cover saved to {}", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| file.clone())),
+            Err(e) => self.status = format!("Couldn't save the cover: {e}"),
+        }
+    }
+
     // one line per song: playlist name, a tab, then the file
     fn save_playlists(&mut self) {
         let mut text = String::new();
@@ -1871,11 +1905,13 @@ impl App {
     fn delete_playlist(&mut self, name: &str) {
         self.playlists.remove(name);
         self.playlist_order.retain(|n| n != name);
-        self.playlist_icons.remove(name);
+        if let Some(file) = self.playlist_icons.remove(name) { self.drop_icon_file(&file); }
         self.spotify_links.remove(name);
         if self.linked.as_ref().is_some_and(|l| l.playlist == name) { self.linked = None; }
         if self.side_sel.as_deref() == Some(name) { self.side_sel = None; }
         if self.side_rename.as_deref() == Some(name) { self.side_rename = None; }
+        if self.link_for.as_deref() == Some(name) { self.link_for = None; }
+        if self.rename_for == name { self.rename_for.clear(); }
         self.save_playlists();
         self.save_spotify();
         if self.view == View::Playlist(name.to_string()) { self.view = View::All; }
@@ -2567,6 +2603,7 @@ impl App {
     fn cover_body(&mut self, ui: &mut egui::Ui, i: usize) {
         let mut pick: Option<Option<String>> = None;
         let mut from_file = false;
+        let mut save_cover = false;
         let here = self.songs[i].art;
         let album = self.songs[i].album.clone();
         let picked = self.art_picks.contains_key(&self.songs[i].key);
@@ -2592,12 +2629,14 @@ impl App {
             if arts.len() > 8 { ui.label(egui::RichText::new(format!("and {} more pictures", arts.len() - 8)).color(spotify_grey())); }
             ui.separator();
             if ui.button("Use an image file (saved into the song)...").on_hover_text("Picks a jpg or png from this Mac and writes it into the song's file, replacing the art it carries").clicked() { from_file = true; }
+            if ui.button("Save this cover as a picture...").on_hover_text("Saves the picture this song shows as a file on this Mac").clicked() { save_cover = true; }
             if picked && ui.button("Back to the song's own cover").clicked() { pick = Some(None); }
             if picked { ui.label(egui::RichText::new("Changed by hand").color(spotify_grey())); }
         });
-        if pick.is_some() || from_file { ui.close_menu(); }
+        if pick.is_some() || from_file || save_cover { ui.close_menu(); }
         if let Some(source) = pick { self.set_art(i, source); }
         if from_file { self.set_art_file(i); }
+        if save_cover { let (art, name) = (self.songs[i].art, self.songs[i].name.clone()); self.save_cover(art, &name); }
     }
 
     // saves a genre for a song or album; an empty genre clears it
@@ -4686,13 +4725,14 @@ impl eframe::App for App {
                 if let Some((old, new)) = done_rename { self.rename_playlist(&old, &new); }
                 if let Some(name) = delete { self.delete_playlist(&name); }
                 ui.add_space(6.0);
+                // Enter is read before the box is drawn: a single-line box drops its focus on Enter
+                let entered = ctx.memory(|m| m.has_focus(egui::Id::new("new_playlist"))) && ctx.input(|i| i.key_pressed(egui::Key::Enter));
                 let create = ui.horizontal(|ui| {
                     ui.add_space(8.0);
                     ui.add(egui::TextEdit::singleline(&mut self.new_name).id(egui::Id::new("new_playlist")).hint_text("New playlist")
                         .margin(egui::vec2(10.0, 7.0)).desired_width((ui.available_width() - 30.0 - 20.0 - 2.0 * ui.spacing().item_spacing.x).max(80.0)));
                     ui::icon_button(ui, Icon::Plus, 30.0, false).on_hover_text("Create playlist").clicked()
                 }).inner;
-                let entered = ctx.memory(|m| m.has_focus(egui::Id::new("new_playlist"))) && ctx.input(|i| i.key_pressed(egui::Key::Enter));
                 if (create || entered) && !self.songs.is_empty() {
                     let name = self.new_name.trim().replace('\t', " ");
                     if !name.is_empty() {
@@ -5475,14 +5515,15 @@ impl App {
                 return;
             }
             if let View::Album(id) = self.view.clone() {
-                let art = self.texture(ctx, self.album_art(&id));
+                let art_id = self.album_art(&id);
+                let art = self.texture(ctx, art_id);
                 let album_key = self.album_key(&id);
                 let title = id.0.clone();
                 let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
                 if ui::icon_button(ui, Icon::Close, 30.0, false).on_hover_text("Close album (Esc)").clicked() || escape { self.view = View::Albums; }
                 let songs: Vec<usize> = { let mut l = self.visible(); l.retain(|&i| self.songs[i].album == id); l };
                 let by = self.songs.iter().find(|s| s.album == id).map(|s| s.artist.clone()).unwrap_or_default();
-                let mut edit_album = false;
+                let (mut edit_album, mut save_cover) = (false, false);
                 ui.horizontal(|ui| {
                     let size = egui::vec2(168.0, 168.0);
                     match &art {
@@ -5501,6 +5542,7 @@ impl App {
                         ui.horizontal(|ui| {
                             if ui::pill(ui, Some(Icon::Play), "Play", true).clicked() { self.play_list(songs.clone(), false); }
                             if ui::pill(ui, Some(Icon::Shuffle), "Shuffle", false).clicked() { self.play_list(songs.clone(), true); }
+                            if ui::pill(ui, Some(Icon::Save), "Save cover...", false).on_hover_text("Save this album's cover as a picture on this Mac").clicked() { save_cover = true; }
                             if let Some(l) = self.labels.get(&album_key) { badge(ui, l); }
                             ui::quiet_buttons(ui);
                             ui.menu_button(egui::RichText::new("•••").size(16.0), |ui| {
@@ -5514,6 +5556,7 @@ impl App {
                     });
                 });
                 if edit_album { self.edit_album(&id); }
+                if save_cover { self.save_cover(art_id, &title); }
                 ui.add_space(8.0);
                 // an album whose files carry more than one picture, so it is clear why its
                 // songs look different from each other and where each picture comes from
@@ -6052,5 +6095,54 @@ mod tests {
         assert!(edit.whole_album);
         assert_eq!(edit.songs.len(), 2);
         assert_eq!(edit.album, "Record");
+    }
+
+    #[test]
+    fn a_cover_is_saved_under_its_own_name_and_format() {
+        let png = include_bytes!("../assets/icon/cardify-256.png");
+        assert_eq!(cover_file(png, "Record"), "Record.png");
+        // characters a file name can't hold become spaces, and runs of spaces close up
+        assert_eq!(cover_file(png, "  A/B: C?  "), "A B C.png");
+        assert_eq!(cover_file(png, ""), "cover.png");
+        // a picture whose format isn't one of the known ones is saved as jpg, the common one
+        assert_eq!(cover_file(b"not a picture", "Track 1"), "Track 1.jpg");
+    }
+
+    #[test]
+    fn enter_in_the_new_playlist_box_counts_before_the_box_is_drawn() {
+        // a single-line box drops its focus on Enter while it is drawn, so the Enter has to be
+        // read before the box; read after it, the key is never seen and the playlist was not made
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 400.0));
+        let id = egui::Id::new("new_playlist");
+        let mut name = String::new();
+        let mut frame = |events: Vec<egui::Event>| -> bool {
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut entered = false;
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let focused = ctx.memory(|m| m.has_focus(id));
+                    let enter = ctx.input(|i| i.key_pressed(egui::Key::Enter));
+                    ui.add(egui::TextEdit::singleline(&mut name).id(id));
+                    entered = focused && enter;
+                });
+            });
+            entered
+        };
+        frame(Vec::new());
+        ctx.memory_mut(|m| m.request_focus(id));
+        assert!(!frame(Vec::new()));
+        let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        assert!(frame(vec![enter]), "Enter in the box was not seen");
+        assert!(!ctx.memory(|m| m.has_focus(id)), "the box kept its focus after Enter, so the test is not holding the rule");
+    }
+
+    #[test]
+    fn a_card_that_is_not_there_is_not_saved_as_a_spare() {
+        // a write while the card is out must not leave a spare store holding only what was
+        // written, which would hide the card's real file and overwrite it on the next write
+        let missing = Path::new("/nowhere/cardify-test-card");
+        assert!(store_save(missing, &[("last.txt".into(), "a.mp3\t0.00\t1.00\n".into())]).is_err());
+        assert!(!spare_store(missing).exists());
     }
 }

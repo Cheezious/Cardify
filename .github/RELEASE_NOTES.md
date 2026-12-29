@@ -1,6 +1,13 @@
 Cardify plays the music on a music card (the kind with a microSD card in it), or any music folder.
 
-**What's new in 0.2.10**
+**What's new in 0.2.11**
+
+- **Save a cover as a picture.** On an album page, press Save cover... beside Play and Shuffle; on a song, open `•••` > Cover and choose Save this cover as a picture.... Cardify writes the picture it shows to wherever you pick on your computer, in its own format (png, jpg and so on), named after the album or song.
+- **Enter in New playlist works.** Typing a name in the sidebar's New playlist box and pressing Enter did nothing; it now makes the playlist.
+- **Closing with the card out no longer loses data.** Quitting while the card was unplugged wrote a stray copy of just the last song, which, once the card was back, replaced the card's playlists, likes and counts. Nothing is saved while the card is out; a locked card still writes its spare copy.
+- **Deleting a playlist removes its copied picture from the card again.**
+
+**What was in 0.2.10**
 
 - **Edit details, written into your files.** In any song's `•••` menu, Edit details... opens a window with its title, artist and album, and a picture to choose as its cover. Save writes them into the song's own file on the card, so Cardify and every other player show the same; an empty box removes that tag, and the cover replaces the art the file carried.
 - **Edit album.** On an album page, `•••` > Edit album... changes the album's name and cover in the files of every song on it, leaving each song's own title and artist alone.
@@ -56,13 +63,13 @@ Cardify plays the music on a music card (the kind with a microSD card in it), or
 
 | Your computer | File |
 | --- | --- |
-| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.10-macos-arm64.dmg` |
-| Windows PC | `Cardify_0.2.10_x64-setup.exe` (or the `.msi`) |
-| Windows PC, nothing installed | `Cardify-0.2.10-windows-x64-portable.zip` |
-| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.10_amd64.deb` |
-| Linux PC (most others) | `cardify_0.2.10_x86_64.AppImage` |
-| Linux PC, nothing installed | `Cardify-0.2.10-linux-x64.tar.gz` |
-| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.10-android.apk` |
+| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.11-macos-arm64.dmg` |
+| Windows PC | `Cardify_0.2.11_x64-setup.exe` (or the `.msi`) |
+| Windows PC, nothing installed | `Cardify-0.2.11-windows-x64-portable.zip` |
+| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.11_amd64.deb` |
+| Linux PC (most others) | `cardify_0.2.11_x86_64.AppImage` |
+| Linux PC, nothing installed | `Cardify-0.2.11-linux-x64.tar.gz` |
+| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.11-android.apk` |
 
 **The first time on a Mac.** Cardify is signed ad hoc, not by Apple, so macOS may say it "can't be opened" or "is damaged". After dragging it to Applications, paste this into Terminal once:
 

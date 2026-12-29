@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.11
+
+### New
+- Save a cover as a picture. On an album page, press Save cover... beside Play and Shuffle; on a song, open ••• > Cover and choose Save this cover as a picture.... Cardify writes the picture it shows to wherever you pick on your computer, in its own format (png, jpg and so on), named after the album or song.
+
+### Fixed
+- Pressing Enter in the New playlist box creates the playlist; before, the key was lost and nothing happened.
+- Closing Cardify while the card is out no longer writes a stray copy of just the last song that, once the card was back, replaced the card's playlists, likes and counts. Nothing is saved until the card is back; a locked card still writes its spare copy.
+- Deleting a playlist removes its copied picture from the card again.
+
 ## 0.2.10
 
 ### New
