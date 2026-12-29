@@ -219,12 +219,12 @@ pub enum Backdrop { Theme, Plain, Cover, Picture(std::path::PathBuf), Colour([u8
 #[derive(Clone, PartialEq)]
 pub struct Prefs {
     pub backdrop: Backdrop, pub glass: f32, pub carousel: bool, pub visualizer: usize, pub own_visualizer: String,
-    pub accent: Option<[u8; 3]>, pub blur: f32, pub dim: f32, pub desktop_frame: bool, pub grey: bool,
+    pub accent: Option<[u8; 3]>, pub blur: f32, pub dim: f32, pub desktop_frame: bool, pub grey: bool, pub volume: f32,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { backdrop: Backdrop::Theme, glass: 0.55, carousel: true, visualizer: crate::visualizer::PARTICLE_SPHERE, own_visualizer: String::new(), accent: None, blur: 7.0, dim: 0.22, desktop_frame: false, grey: false }
+        Prefs { backdrop: Backdrop::Theme, glass: 0.55, carousel: true, visualizer: crate::visualizer::PARTICLE_SPHERE, own_visualizer: String::new(), accent: None, blur: 7.0, dim: 0.22, desktop_frame: false, grey: false, volume: 0.8 }
     }
 }
 
@@ -254,6 +254,7 @@ impl Prefs {
                 ("blur", v) => prefs.blur = v.parse::<f32>().unwrap_or(7.0).clamp(1.0, 16.0),
                 ("dim", v) => prefs.dim = v.parse::<f32>().unwrap_or(0.35).clamp(0.0, 0.85),
                 ("titlebar", v) => prefs.desktop_frame = v == "desktop",
+                ("volume", v) => prefs.volume = v.parse::<f32>().unwrap_or(0.8).clamp(0.0, 1.0),
                 _ => {}
             }
         }
@@ -269,9 +270,9 @@ impl Prefs {
             Backdrop::Colour([r, g, b]) => format!("colour={r} {g} {b}\n"),
         };
         let accent = self.accent.map_or(String::new(), |[r, g, b]| format!("accent={r} {g} {b}\n"));
-        format!("{backdrop}{accent}glass={}\nblur={}\ndim={}\nalbums={}\nvisualizer={}\nown-visualizer={}\ntitlebar={}\nmonochrome={}\n", self.glass, self.blur, self.dim,
+        format!("{backdrop}{accent}glass={}\nblur={}\ndim={}\nalbums={}\nvisualizer={}\nown-visualizer={}\ntitlebar={}\nmonochrome={}\nvolume={}\n", self.glass, self.blur, self.dim,
             if self.carousel { "carousel" } else { "row" }, self.visualizer + 1, self.own_visualizer, if self.desktop_frame { "desktop" } else { "own" },
-            if self.grey { "yes" } else { "no" })
+            if self.grey { "yes" } else { "no" }, self.volume)
     }
 }
 

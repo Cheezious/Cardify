@@ -807,3 +807,31 @@ the failed jobs of that run again with `gh run rerun --failed`, at most twice (t
 number is under 3). A real failure leaves the run alone, so a broken push is not rerun. The one
 place a job is cancelled without a failure is a superseded run from `concurrency`; that only
 happens on a newer push, whose own run the retry would be for, so no guard is needed for it here.
+
+## src/main.rs · the speed slider
+
+### speed_text, the player bar's right side
+- refers-to: src/main.rs :: speed_text, update (player bar, speed slider); the_speed_is_written_as_short_as_it_reads
+- kind: rationale
+- logged: v0.2.12 · 29 December 2026
+
+The speed was a ComboBox of ten fixed values. It is now a slider like the volume's beside it, from
+0.25x to 5x in steps of 0.05, so any speed in that range can be picked by dragging, and the number
+to its right (`speed_text`: "1x", "1.25x", "0.8x", trailing zeros trimmed, at most two decimals)
+shows what it is set to. The slider's `changed` sets the sink's speed on every frame of a drag, and
+`save_last` runs when the drag ends (or on a click, which is not a drag), so the `last.txt` write
+happens once per gesture rather than on every frame, while the chosen speed is still saved the
+moment it is picked.
+
+## src/ui.rs and src/main.rs · the volume is remembered
+
+### Prefs::volume
+- refers-to: src/ui.rs :: Prefs::from_text, Prefs::to_text; src/main.rs :: App::new (volume), player bar volume, App::act volume; the_volume_is_kept_in_the_settings_file
+- kind: rationale
+- logged: v0.2.12 · 29 December 2026
+
+The volume always started at 80 on every launch: it was only in memory. It is now a `volume` key in
+`.card-player-style` (the existing `.card-player-*` settings file, gaining one key; an old file
+without it reads 0.8), written when a volume change is let go (a click or the end of a drag) and on
+the Volume Up / Volume Down menu items, so the slider is not rewriting the file on every frame of a
+drag. `App::new` starts from the saved volume.

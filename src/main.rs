@@ -217,6 +217,12 @@ fn last_text(key: &str, at: f32, speed: f32) -> String {
     format!("{key}\t{:.2}\t{:.2}\n", at.max(0.0), speed.clamp(0.25, 5.0))
 }
 
+// the playback speed as the player bar shows it: "1x", "1.25x", "0.5x"; two decimals at most
+fn speed_text(speed: f32) -> String {
+    let text = format!("{:.2}", speed);
+    format!("{}x", text.trim_end_matches('0').trim_end_matches('.'))
+}
+
 // a place worth resuming at: not the first second, and not the last couple, which would end the song at once
 fn resume_at(at: f32, total: f32) -> Option<f32> {
     (at >= 1.0 && (total <= 0.0 || at < total - 2.0)).then_some(at)
@@ -1162,7 +1168,7 @@ impl App {
             _stream: stream, handle, sink: None, root: card, songs: vec![], covers: HashMap::new(),
             art_picks: HashMap::new(), icons: HashMap::new(), playlist_icons: HashMap::new(), rename_text: String::new(), rename_for: String::new(), spotify_links: HashMap::new(), linked: None, spotify_text: String::new(), spotify_rx, spotify_tx, client_id, token, login_open: false, link_for: None, show_missing: false, liked: HashSet::new(), view: View::All, suggestions: vec![], suggest_sig: (0, 0, 0, 0, 0), suggest_nonce: 0, colours: load_colours(), look: load_look(), show_colours: false, settings_tab: 0, ffmpeg_at: None, video_pick: None, prefs: load_prefs(), tap: visualizer::tap(), visual: visualizer::Visualizer::new(load_prefs().visualizer), owns: own::all(), own_at: own::find(&load_prefs().own_visualizer), own_edit: false, own_dirty: false, own_delete: false, own_note: String::new(), own_pics: HashMap::new(), own_ground: None, show_about: false, thumbs: HashMap::new(), search: String::new(), length: 0.0, seek_len: 0.0, last_seek: None, resume: None, playlists: BTreeMap::new(), playlist_order: vec![], side_sel: None, side_rename: None, side_text: String::new(), new_name: String::new(), moves: HashMap::new(), move_text: String::new(), genres: HashMap::new(), genre_text: String::new(), album_artist: String::new(),
             theme: load_theme(), queue: vec![],
-            now: None, shuffle: false, repeat: false, cues: HashMap::new(), loops: HashMap::new(), dj_a: None, dj_b: None, dj_on: false, dj_time: String::new(), dj_a_text: String::new(), dj_b_text: String::new(), dj_len: (String::new(), 0.0), dj_key: String::new(), volume: 0.8, speed: 1.0, scan: None, scanned: false, media_hold: None, glow: None, controls_w: 0.0, right_w: 0.0, videos: HashMap::new(), clips: vec![], fixes: HashMap::new(), edit: None, removing: None, untagged: None, video_tx, video_rx,
+            now: None, shuffle: false, repeat: false, cues: HashMap::new(), loops: HashMap::new(), dj_a: None, dj_b: None, dj_on: false, dj_time: String::new(), dj_a_text: String::new(), dj_b_text: String::new(), dj_len: (String::new(), 0.0), dj_key: String::new(), volume: load_prefs().volume, speed: 1.0, scan: None, scanned: false, media_hold: None, glow: None, controls_w: 0.0, right_w: 0.0, videos: HashMap::new(), clips: vec![], fixes: HashMap::new(), edit: None, removing: None, untagged: None, video_tx, video_rx,
             status: "Insert your card, then open it.".into(),
         }
     }
@@ -4553,15 +4559,18 @@ impl eframe::App for App {
                         if volume.changed() {
                             if let Some(s) = &self.sink { s.set_volume(self.volume); }
                         }
+                        if (volume.changed() && !volume.dragged()) || volume.drag_stopped() { self.prefs.volume = self.volume; self.save_prefs(); }
                         ui::quiet_buttons(ui);
-                        egui::ComboBox::from_id_source("speed").width(58.0).selected_text(format!("{}x", self.speed)).show_ui(ui, |ui| {
-                            for x in [0.25_f32, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 5.0] {
-                                if ui.selectable_value(&mut self.speed, x, format!("{x}x")).clicked() {
-                                    if let Some(s) = &self.sink { s.set_speed(x); }
-                                    self.save_last();
-                                }
-                            }
-                        }).response.on_hover_text("Playback speed");
+                        let speed = ui.scope(|ui| {
+                            ui::slim_slider(ui, 4.0);
+                            ui.spacing_mut().slider_width = 90.0;
+                            ui.add(egui::Slider::new(&mut self.speed, 0.25..=5.0).step_by(0.05).show_value(false))
+                        }).inner.on_hover_text("Playback speed: 0.25x to 5x");
+                        if speed.changed() {
+                            if let Some(s) = &self.sink { s.set_speed(self.speed); }
+                        }
+                        if (speed.changed() && !speed.dragged()) || speed.drag_stopped() { self.save_last(); }
+                        ui.add_sized([44.0, 18.0], egui::Label::new(egui::RichText::new(speed_text(self.speed)).size(12.5).color(ui.visuals().weak_text_color())));
                         let (icon, tip) = if self.mini { (Icon::Expand, "Back to the full window") } else { (Icon::Shrink, "Mini player: just this bar, on top of other windows") };
                         if ui::icon_button(ui, icon, 32.0, self.mini).on_hover_text(tip).clicked() { mini_toggle = true; }
                         self.right_w = ui.cursor().left() - x0;
@@ -4770,6 +4779,8 @@ impl App {
         let volume = |app: &mut App, by: f32| {
             app.volume = (app.volume + by).clamp(0.0, 1.0);
             if let Some(s) = &app.sink { s.set_volume(app.volume); }
+            app.prefs.volume = app.volume;
+            app.save_prefs();
         };
         match action {
             A::OpenCard => self.pick_card(),
@@ -6095,6 +6106,30 @@ mod tests {
         assert!(edit.whole_album);
         assert_eq!(edit.songs.len(), 2);
         assert_eq!(edit.album, "Record");
+    }
+
+    #[test]
+    fn the_volume_is_kept_in_the_settings_file() {
+        // the volume is saved with the other settings, and an older file without the key keeps 0.8
+        let prefs = ui::Prefs::from_text("accent=10 20 30\nvolume=0.35\n");
+        assert_eq!(prefs.volume, 0.35);
+        assert!(prefs.to_text().contains("volume=0.35\n"));
+        assert_eq!(ui::Prefs::from_text("glass=0.6\n").volume, 0.8);
+        assert_eq!(ui::Prefs::from_text("volume=5\n").volume, 1.0);
+        assert_eq!(ui::Prefs::from_text("volume=-1\n").volume, 0.0);
+    }
+
+    #[test]
+    fn the_speed_is_written_as_short_as_it_reads() {
+        assert_eq!(speed_text(1.0), "1x");
+        assert_eq!(speed_text(1.25), "1.25x");
+        assert_eq!(speed_text(0.5), "0.5x");
+        assert_eq!(speed_text(1.3), "1.3x");
+        assert_eq!(speed_text(5.0), "5x");
+        assert_eq!(speed_text(0.25), "0.25x");
+        // a slider step lands on slightly-off floats; two decimals keep the label clean
+        assert_eq!(speed_text(1.2500001), "1.25x");
+        assert_eq!(speed_text(0.79999995), "0.8x");
     }
 
     #[test]

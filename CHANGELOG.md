@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.12
+
+### Improved
+- Playback speed is a slider beside the volume, from 0.25x to 5x in 0.05 steps, with the current speed shown next to it like the volume bar. Any speed in that range can be set, not only the ten fixed values the list had.
+- The volume is remembered: Cardify opens at the level you left it, saved in `.card-player-style` with the other settings.
+
 ## 0.2.11
 
 ### New
