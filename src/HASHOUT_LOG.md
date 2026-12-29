@@ -715,3 +715,25 @@ use song names) and an album page you are on follows the album to its new name. 
 `check_card` close the window. The three boxes are in `typing`, so Space, digits and the arrow
 shortcuts stay in the box while it is focused. `the_edit_details_window_draws_for_a_song_and_for_an_album`
 draws the window for a song and for an album without a screen.
+
+## .github/workflows/ci.yml and release.yml · waiting for CI instead of building twice
+
+### passed, ci.yml branches
+- refers-to: .github/workflows/ci.yml :: on.push.branches; .github/workflows/release.yml :: jobs.passed
+- kind: rationale
+- logged: v0.2.10 · 28 December 2026
+
+Pushing `main` and then `release` (the way every release was made) started three builds of the
+same commit: the CI run on `main`, a second CI run on `release`, and release.yml's own `build`,
+because `passed` looked only for a CI run that had already succeeded and the CI run had only just
+started. Three macOS jobs queued at once on GitHub's crowded macOS runners; the queue gives up
+after 15 minutes ("The job was not acquired by Runner of type hosted even after multiple
+attempts"), the macOS job was cancelled, `build` failed, and `publish` was skipped. That happened
+on 0.2.9 and again on 0.2.10, and each time the release had to be rerun by hand.
+
+ci.yml now leaves the `release` branch alone (`branches: ["**", "!release"]`), so a release push
+starts no second CI run, and `passed` waits for the CI run of the commit to finish: it polls
+`gh run list --commit` every 20 seconds while the run is queued or in progress, uses it when it
+completes with success, and falls back to building here when there is no run after three minutes,
+when the run failed, or when it hasn't finished in 45 minutes. The release push therefore waits
+for the run the push to main started and publishes its packages, and each package is built once.

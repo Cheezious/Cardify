@@ -1,8 +1,9 @@
 name: Release
 
 # Publishes the packages the CI run already built and tested for this commit,
-# with the FFmpeg source beside them; only when no CI run passed for the commit
-# does it build them here through build.yml. Either push a tag (git push origin v0.2.0),
+# with the FFmpeg source beside them. It waits for the CI run of the commit to
+# finish and uses it; only when there is none, or it failed, does it build them
+# here through build.yml. Either push a tag (git push origin v0.2.0),
 # or run this from the Actions tab and give it the tag to publish, or push the
 # release branch, which publishes the version in Cargo.toml. The release makes the
 # tag at the commit it was built from. A tag with a hyphen, such as v0.2.0-rc.1,
@@ -35,7 +36,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId -q '.[0].databaseId')
+          start=$(date +%s)
+          deadline=$(( start + 45 * 60 ))
+          run=""
+          while :; do
+            line=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --limit 1 --json databaseId,status,conclusion -q '.[0] | "\(.databaseId // "") \(.status // "") \(.conclusion // "")"')
+            id=${line%% *}
+            rest=${line#* }
+            status=${rest%% *}
+            conclusion=${rest#* }
+            if [ -n "$id" ] && [ "$status" = "completed" ]; then
+              if [ "$conclusion" = "success" ]; then run=$id; fi
+              break
+            fi
+            now=$(date +%s)
+            if [ -z "$id" ] && [ $(( now - start )) -ge 180 ]; then break; fi
+            if [ "$now" -ge "$deadline" ]; then echo "The CI run for $GITHUB_SHA did not finish in time"; break; fi
+            echo "Waiting for the CI run for $GITHUB_SHA (${id:-none yet})"
+            sleep 20
+          done
           echo "run=$run" >> "$GITHUB_OUTPUT"
           if [ -n "$run" ]; then echo "Publishing the packages CI built and tested in run $run"; else echo "No passed CI run for $GITHUB_SHA, building here"; fi
 
