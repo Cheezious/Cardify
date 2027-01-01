@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.13
+
+### Improved
+- The speed slider steps in 0.025 instead of 0.05, so speeds like 1.025x, 1.05x and 1.075x can be picked, and the number beside it shows three decimals when they matter. The speed saved on the card keeps three decimals too.
+
+### Fixed
+- A cover picked from another song now stays that song's cover after Cardify restarts, and Save cover saves the borrowed picture rather than the song's own. A pick pointing at a song that itself borrows its cover, or at a song no longer on the card, resolves to the right picture too.
+- Adding dropped songs says how many were added instead of the message being replaced by "Refreshed: ...", and a card that opens with a remembered song shows that song's name instead of "N songs found".
+- A Spotify link answer that arrives after another card was opened no longer writes the playlist, its cover and its link onto the new card, and a playlist deleted while Spotify was being asked is not brought back. A rotated sign-in token is kept even when the playlist request fails.
+- "Add all to playlist" on the Made For You page saves the playlist to the card straight away.
+- "Remove icon" on a playlist deletes the copied icon file from the card again.
+- Closing a full-screen music video leaves full screen properly, and switching to another card stops a video playing from the old one.
+- The Spotify sign-in gives up after five minutes instead of waiting forever, so Sign in works again if the browser is closed without signing in.
+- A music video still being copied when another card is opened is not recorded on the new card.
+
 ## 0.2.12
 
 ### Improved

@@ -277,10 +277,24 @@ fn encode(text: &str) -> String {
     }).collect()
 }
 
-// waits for the browser to come back with the code, then trades it for a refresh token
+// waits for the browser to come back with the code, then trades it for a refresh token.
+// The wait gives up after five minutes, so closing the browser tab leaves Sign in usable again
 pub fn wait_for_code(login: &Login) -> Result<String, String> {
     let listener = TcpListener::bind(("127.0.0.1", PORT)).map_err(|e| format!("Couldn't listen on port {PORT}: {e}"))?;
-    let (mut stream, _) = listener.accept().map_err(|e| format!("The browser never came back: {e}"))?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(300);
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if std::time::Instant::now() >= deadline { return Err("The browser never came back. Press Sign in to try again.".into()); }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(e) => return Err(format!("The browser never came back: {e}")),
+        }
+    };
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let mut reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
     let mut request = String::new();
     reader.read_line(&mut request).map_err(|e| e.to_string())?;

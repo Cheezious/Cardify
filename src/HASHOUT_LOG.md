@@ -835,3 +835,87 @@ The volume always started at 80 on every launch: it was only in memory. It is no
 without it reads 0.8), written when a volume change is let go (a click or the end of a drag) and on
 the Volume Up / Volume Down menu items, so the slider is not rewriting the file on every frame of a
 drag. `App::new` starts from the saved volume.
+
+## src/main.rs · finer speed steps
+
+### speed_text, last_text, the speed slider's step
+- refers-to: src/main.rs :: speed_text, last_text, update (speed slider); the_speed_is_written_as_short_as_it_reads
+- kind: rationale
+- logged: v0.2.13 · 29 December 2026
+
+The speed slider's step went from 0.05 to 0.025, so speeds like 1.025x, 1.05x and 1.075x can be
+picked. `speed_text` now formats to three decimals before trimming the trailing zeros ("1.025x",
+"1.05x", "2x"), and `last_text` writes the speed with three decimals so a 1.075 survives the card
+round trip; a two-decimal `last.txt` from 0.2.12 still reads the same. The label beside the slider
+is a little wider (52) to hold "1.025x".
+
+## src/main.rs · a picked cover reads the file that has it
+
+### art_song, pick_end, apply_art_picks, texture, save_cover, cover_body, set_art_file, apply_edit
+- refers-to: src/main.rs :: art_song, pick_end, apply_art_picks, texture, save_cover, cover_body, set_art_file, apply_edit; a_picked_cover_comes_from_the_file_that_has_it
+- kind: rationale
+- logged: v0.2.13 · 29 December 2026
+
+A song that shows another song's cover (`covers.txt`, `art_picks`) keeps that song's art number in
+`songs[i].art`, and the texture cache and `save_cover` found the picture by `songs.iter().find(|s|
+s.art == art)` and read `cover_bytes` of the first song with that number. That was the picking
+song itself whenever it came before the song it borrowed from in file order, so after a restart
+(the cache is empty and `apply_art_picks` has just copied the number over) the song showed its own
+cover, and Save cover saved its own cover, not the borrowed one. `art_song` now prefers a song
+that carries the picture itself (one not in `art_picks`) and falls back to any song with that
+number when the pick is stale. `apply_art_picks` also followed only one hop, so a pick pointing at
+a song that itself borrowed its cover took whichever of the two came first in the list; `pick_end`
+follows the chain to the file that has the picture, stopping on a missing song or a circle and
+leaving the song its own cover. `cover_body` now records the carrier song as the source rather
+than possibly the song itself, and `set_art_file` and `apply_edit`, which change a file's own
+cover, re-apply the picks so songs borrowing it show the new picture. The test
+`a_picked_cover_comes_from_the_file_that_has_it` holds the chain, the missing source and the circle.
+
+## src/main.rs · the status a card opens with and the one a drop leaves
+
+### open, take_drops
+- refers-to: src/main.rs :: open (last.txt restore), take_drops
+- kind: rationale
+- logged: v0.2.13 · 29 December 2026
+
+`open` set the status to the restored song's name and then unconditionally overwrote it with "N
+songs found", so the name was dead code and the player bar showed "N songs found" beside a
+remembered song. The count is now set before the restore, so a remembered song keeps its name and
+a card with nothing remembered still says how many songs were found. `take_drops` set the drop's
+"Added N songs to the card" (or "Added N of M songs. Is the card full or locked?") and then called
+`refresh`, whose "Refreshed: ..." replaced it; the status is now set after the refresh.
+
+## src/main.rs, src/spotify.rs · answers and copies that arrive after the card changed
+
+### SpotifyDone, spotify_done, link_spotify, finish_videos, copy_video, video_ask, update, open, suggestions_page, playlist_page, spotify::wait_for_code
+- refers-to: src/main.rs :: SpotifyDone, spotify_done, link_spotify, copy_video, finish_videos, video_ask, update (full-screen video), open, suggestions_page, playlist_page (Remove icon); src/spotify.rs :: wait_for_code; an_answer_for_another_card_is_not_written_to_this_one
+- kind: rationale
+- logged: v0.2.13 · 29 December 2026
+
+The Spotify request and the video copy run on their own threads, and their answers were applied to
+whatever card was open when they arrived. Linking a playlist and opening another card before
+Spotify answered wrote a playlist named after the old card's playlist into the new card, with its
+matched songs, a downloaded cover in the new card's "playlist covers" and a link in
+playlist-icons.txt; a big video still copying when another card was opened put its entry into the
+new card's videos.txt. `SpotifyDone::Linked` and the video channel now carry the card's path and
+`spotify_done` and `finish_videos` drop an answer for a card that is not open any more. A Spotify
+answer also checks that the playlist still exists, so a playlist deleted (or renamed) while Spotify
+was being asked is not brought back or filled with tracks. The rotated refresh token was only kept
+when the playlist request succeeded, so a failed request after a rotation could lose the sign-in;
+the token is now saved before the result is looked at.
+
+Closing a full-screen music video left `video_full` set and never sent Fullscreen(false), so the
+window stayed full screen with no video, and the next video opened as if it were full screen.
+`video_ask(Close)` now leaves full screen, and `update` does the same when the video went away
+while full screen for any other reason (the card removed, another song played). `open` clears the
+video when the card being opened is not the one it is playing from, so switching cards stops a
+video from the old card while a refresh (same card) leaves it playing.
+
+Three smaller ones. "Add all to playlist" on the Made For You page added the songs to the map
+without `save_playlists`, so they were lost unless something else saved playlists later. "Remove
+icon" on a playlist removed the map entry but left the copied picture in the card's "playlist
+covers" folder; it now goes through `drop_icon_file` as deleting a playlist does. `wait_for_code`
+blocked on `accept` forever, so closing the browser tab without signing in left `login_open` true
+and the Sign in button disabled for the rest of the session; it now polls with a five minute
+deadline and sets a read timeout on the browser's connection, and a timeout comes back as an
+error that clears `login_open`.

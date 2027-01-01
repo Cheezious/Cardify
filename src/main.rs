@@ -50,9 +50,11 @@ struct Linked {
 }
 
 // what a background Spotify request came back with. The token is handed back when a
-// refresh token had to be traded for a fresh one, so the app can keep using it
+// refresh token had to be traded for a fresh one, so the app can keep using it. A linked
+// playlist carries the card it was asked for, so an answer that arrives after another card
+// was opened is not written to the wrong card
 enum SpotifyDone {
-    Linked(String, Result<spotify::Playlist, String>, Option<(String, String)>),
+    Linked(String, PathBuf, Result<spotify::Playlist, String>, Option<(String, String)>),
     SignedIn(Result<(String, String), String>),
 }
 
@@ -214,12 +216,12 @@ fn last_from(text: &str) -> Option<(String, f32, f32)> {
 }
 
 fn last_text(key: &str, at: f32, speed: f32) -> String {
-    format!("{key}\t{:.2}\t{:.2}\n", at.max(0.0), speed.clamp(0.25, 5.0))
+    format!("{key}\t{:.2}\t{:.3}\n", at.max(0.0), speed.clamp(0.25, 5.0))
 }
 
-// the playback speed as the player bar shows it: "1x", "1.25x", "0.5x"; two decimals at most
+// the playback speed as the player bar shows it: "1x", "1.025x", "0.5x"; three decimals at most
 fn speed_text(speed: f32) -> String {
-    let text = format!("{:.2}", speed);
+    let text = format!("{:.3}", speed);
     format!("{}x", text.trim_end_matches('0').trim_end_matches('.'))
 }
 
@@ -1127,8 +1129,8 @@ struct App {
     removing: Option<String>,
     // "Some (3) songs have no tags - view them?" until you look at them or put it away
     untagged: Option<usize>,
-    video_tx: mpsc::Sender<(String, String, Result<(), String>)>,
-    video_rx: mpsc::Receiver<(String, String, Result<(), String>)>,
+    video_tx: mpsc::Sender<(PathBuf, String, String, Result<(), String>)>,
+    video_rx: mpsc::Receiver<(PathBuf, String, String, Result<(), String>)>,
     status: String,
     // watching the card for songs added or removed while the app is open
     watch_tx: mpsc::Sender<(u32, PathBuf, u64)>,
@@ -1176,8 +1178,8 @@ impl App {
     fn take_drops(&mut self, ctx: &egui::Context) {
         let done: Vec<String> = std::mem::take(&mut *self.dropped.lock().unwrap_or_else(|e| e.into_inner()));
         if let Some(last) = done.last() {
-            self.status = last.clone();
             self.refresh();
+            self.status = last.clone();
         }
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         if hovering {
@@ -1547,6 +1549,8 @@ impl App {
         save_cards(&self.card_list);
         card_migrate(&root);
         self.sink = None;
+        // a video belongs to the card it was started from; reloading the same card leaves it playing
+        if root != self.root { self.video = None; }
         self.covers.clear();
         self.now = None;
         self.queue.clear();
@@ -1622,6 +1626,7 @@ impl App {
         self.clips = self.find_clips();
         self.cues = cues_from(&card_text(&root, "cues.txt").unwrap_or_default());
         self.loops = loops_from(&card_text(&root, "loops.txt").unwrap_or_default());
+        self.status = format!("{} songs found", self.songs.len());
         if let Some((key, at, speed)) = last_from(&card_text(&root, "last.txt").unwrap_or_default()) {
             self.speed = speed;
             if let Some(i) = self.songs.iter().position(|s| s.key == key) {
@@ -1636,7 +1641,6 @@ impl App {
         self.untagged = None;
         let untagged = self.songs.iter().filter(|s| s.missing != 0).count();
         if untagged > 0 { self.untagged = Some(untagged); }
-        self.status = format!("{} songs found", self.songs.len());
         // in January, open straight to last year's Wrapped
         self.view = if today.month() == 1 && self.past_years.contains(&(self.year - 1)) {
             View::Wrapped(self.year - 1)
@@ -1759,11 +1763,17 @@ impl App {
     // The cache is keyed by the picture itself, so songs with the same art share one texture
     fn texture(&mut self, ctx: &egui::Context, art: u64) -> Option<egui::TextureHandle> {
         if !self.covers.contains_key(&art) {
-            let bytes = self.songs.iter().find(|s| s.art == art).and_then(|s| cover_bytes(&s.path));
+            let bytes = self.art_song(art).and_then(|i| cover_bytes(&self.songs[i].path));
             let tex = bytes.and_then(decode_cover).map(|a| ctx.load_texture(format!("art{art}"), a, Default::default()));
             self.covers.insert(art, tex);
         }
         self.covers[&art].clone()
+    }
+
+    // the song whose own file carries a picture: a song that borrows it shows another file's bytes
+    fn art_song(&self, art: u64) -> Option<usize> {
+        self.songs.iter().position(|s| s.art == art && !self.art_picks.contains_key(&s.key))
+            .or_else(|| self.songs.iter().position(|s| s.art == art))
     }
 
     // the picture an album's tiles show: the first of its songs in album order
@@ -1795,10 +1805,28 @@ impl App {
         self.apply_art_picks();
     }
 
+    // the song a pick ends at: a pick can point at a song that borrows its picture too, so it is
+    // followed to the file that has the picture. None for a pick that goes in a circle or nowhere
+    fn pick_end(&self, key: &str) -> Option<usize> {
+        let mut key = key.to_string();
+        let mut seen: HashSet<String> = HashSet::new();
+        while let Some(source) = self.art_picks.get(&key) {
+            if !seen.insert(key.clone()) { return None; }
+            let j = self.songs.iter().position(|s| &s.key == source)?;
+            key = self.songs[j].key.clone();
+            if !self.art_picks.contains_key(&key) { return Some(j); }
+        }
+        None
+    }
+
     fn apply_art_picks(&mut self) {
         for i in 0..self.songs.len() {
-            let Some(source) = self.art_picks.get(&self.songs[i].key).cloned() else { continue };
-            if let Some(song) = self.songs.iter().find(|s| s.key == source) { self.songs[i].art = song.art; }
+            if !self.art_picks.contains_key(&self.songs[i].key) { continue; }
+            let art = match self.pick_end(&self.songs[i].key) {
+                Some(j) if j != i => self.songs[j].art,
+                _ => art_of(&self.songs[i].path),
+            };
+            self.songs[i].art = art;
         }
     }
 
@@ -1843,6 +1871,7 @@ impl App {
             self.art_picks.remove(&self.songs[i].key);
             self.songs[i].art = art;
             self.save_art_picks();
+            self.apply_art_picks();
             self.covers.remove(&art);
             self.status = "Cover saved into the song's file".into();
         } else {
@@ -1852,7 +1881,7 @@ impl App {
 
     // saves the picture a song shows (its own, or one picked from another song) as a file on this Mac
     fn save_cover(&mut self, art: u64, name: &str) {
-        let Some(bytes) = self.songs.iter().find(|s| s.art == art).and_then(|s| cover_bytes(&s.path)) else {
+        let Some(bytes) = self.art_song(art).and_then(|i| cover_bytes(&self.songs[i].path)) else {
             self.status = "There is no cover here to save.".into();
             return;
         };
@@ -2021,12 +2050,16 @@ impl App {
         let done: Vec<SpotifyDone> = self.spotify_rx.try_iter().collect();
         for item in done {
             match item {
-                SpotifyDone::Linked(old_name, result, token) => match result {
+                SpotifyDone::Linked(old_name, root, result, token) => {
+                    // the token belongs to this Mac, not the card, so a fresh one is kept either way
+                    if let Some((access, refresh)) = token {
+                        self.token = Some(access);
+                        if !refresh.is_empty() { save_token(&refresh); }
+                    }
+                    if root != self.root { continue; }
+                    match result {
                     Ok(list) => {
-                        if let Some((access, refresh)) = token {
-                            self.token = Some(access);
-                            if !refresh.is_empty() { save_token(&refresh); }
-                        }
+                        if !self.playlists.contains_key(&old_name) { continue; }
                         let mut name = old_name.clone();
                         // Spotify's name ends up in a tab-separated file, so it can't carry tabs or line breaks
                         let spotify_name = list.name.replace(['\t', '\n', '\r'], " ").trim().to_string();
@@ -2074,7 +2107,8 @@ impl App {
                         self.save_spotify();
                     }
                     Err(e) => self.status = e,
-                },
+                    }
+                }
                 SpotifyDone::SignedIn(Ok((access, refresh))) => {
                     self.token = Some(access);
                     if !refresh.is_empty() { save_token(&refresh); }
@@ -2140,6 +2174,7 @@ impl App {
         let client = self.client_id.clone();
         let refresh = load_token();
         let label = name.to_string();
+        let root = self.root.clone();
         std::thread::spawn(move || {
             // signed in: the whole list, private playlists included. An access token lasts an
             // hour and isn't kept; the refresh token on this Mac is, and buys a fresh one
@@ -2168,7 +2203,7 @@ impl App {
             }
             // no sign-in, or Spotify said no: the public page, which shows at most 50 tracks
             let result = result.or_else(|_| spotify::public_playlist(&id));
-            let _ = tx.send(SpotifyDone::Linked(label, result, token.map(|t| (t, fresh_refresh))));
+            let _ = tx.send(SpotifyDone::Linked(label, root, result, token.map(|t| (t, fresh_refresh))));
         });
     }
 
@@ -2336,6 +2371,7 @@ impl App {
                                 for key in &keys {
                                     if !songs.contains(key) { songs.push(key.clone()); }
                                 }
+                                self.save_playlists();
                                 ui.close_menu();
                             }
                         }
@@ -2554,7 +2590,7 @@ impl App {
         }
         if change_icon { self.choose_icon(name); }
         if remove_icon {
-            self.playlist_icons.remove(name);
+            if let Some(file) = self.playlist_icons.remove(name) { self.drop_icon_file(&file); }
             self.save_spotify();
         }
         if delete {
@@ -2625,7 +2661,7 @@ impl App {
                         Some(t) => ui.add(egui::ImageButton::new(egui::load::SizedTexture::new(t.id(), size)).frame(false)).clicked(),
                         None => ui.add_sized(size, egui::Button::new("♪")).clicked(),
                     };
-                    let source = self.songs.iter().find(|s| s.art == *art && s.album == album).map(|s| s.key.clone());
+                    let source = self.art_song(*art).filter(|&j| j != i).map(|j| self.songs[j].key.clone());
                     let mark = if *art == here { "✓ " } else { "" };
                     let text = format!("{mark}{count} song{}", if *count == 1 { "" } else { "s" });
                     let label = ui.selectable_label(*art == here, text);
@@ -3070,17 +3106,20 @@ impl App {
         }
         let key = self.songs[i].key.clone();
         let tx = self.video_tx.clone();
+        let root = self.root.clone();
         self.status = format!("Copying the music video for {}...", self.songs[i].name);
         // copied in the background, so a big video doesn't freeze the player
         std::thread::spawn(move || {
             let result = fs::create_dir_all(&dir).and_then(|_| fs::copy(&src, dir.join(&name))).map(|_| ()).map_err(|e| e.to_string());
-            let _ = tx.send((key, name, result));
+            let _ = tx.send((root, key, name, result));
         });
     }
 
     fn finish_videos(&mut self) {
         let done: Vec<_> = self.video_rx.try_iter().collect();
-        for (key, name, result) in done {
+        for (root, key, name, result) in done {
+            // the video went onto the card it was copied to, so another card open now is left alone
+            if root != self.root { continue; }
             match result {
                 Ok(()) => {
                     self.videos.insert(key, name);
@@ -3132,6 +3171,8 @@ impl App {
             video::Ask::Close => {
                 self.video = None;
                 if self.view == View::Watch { self.view = View::Videos; }
+                if self.video_full && was == video::Place::Inline { ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false)); }
+                self.video_full = false;
             }
             video::Ask::Full => {
                 self.video_full = !self.video_full;
@@ -3336,6 +3377,7 @@ impl App {
             }
         }
         self.covers.clear();
+        self.apply_art_picks();
         self.clips = self.find_clips();
         if edit.whole_album {
             if let View::Album(old) = self.view.clone() {
@@ -4337,6 +4379,9 @@ impl eframe::App for App {
                 if let Some(ask) = ask { self.video_ask(ctx, ask); }
                 return;
             }
+            // the video went away (the card was removed, another song played) while full screen
+            self.video_full = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
         }
         self.dj_repaint(ctx);
         if self.view != View::Visualizer { self.own_flush(); }
@@ -4564,13 +4609,13 @@ impl eframe::App for App {
                         let speed = ui.scope(|ui| {
                             ui::slim_slider(ui, 4.0);
                             ui.spacing_mut().slider_width = 90.0;
-                            ui.add(egui::Slider::new(&mut self.speed, 0.25..=5.0).step_by(0.05).show_value(false))
+                            ui.add(egui::Slider::new(&mut self.speed, 0.25..=5.0).step_by(0.025).show_value(false))
                         }).inner.on_hover_text("Playback speed: 0.25x to 5x");
                         if speed.changed() {
                             if let Some(s) = &self.sink { s.set_speed(self.speed); }
                         }
                         if (speed.changed() && !speed.dragged()) || speed.drag_stopped() { self.save_last(); }
-                        ui.add_sized([44.0, 18.0], egui::Label::new(egui::RichText::new(speed_text(self.speed)).size(12.5).color(ui.visuals().weak_text_color())));
+                        ui.add_sized([52.0, 18.0], egui::Label::new(egui::RichText::new(speed_text(self.speed)).size(12.5).color(ui.visuals().weak_text_color())));
                         let (icon, tip) = if self.mini { (Icon::Expand, "Back to the full window") } else { (Icon::Shrink, "Mini player: just this bar, on top of other windows") };
                         if ui::icon_button(ui, icon, 32.0, self.mini).on_hover_text(tip).clicked() { mini_toggle = true; }
                         self.right_w = ui.cursor().left() - x0;
@@ -6053,7 +6098,7 @@ mod tests {
     #[test]
     fn the_last_song_and_its_place_come_back_from_the_card() {
         let text = last_text("Folder/01 Intro.mp3", 83.456, 1.25);
-        assert_eq!(text, "Folder/01 Intro.mp3\t83.46\t1.25\n");
+        assert_eq!(text, "Folder/01 Intro.mp3\t83.46\t1.250\n");
         assert_eq!(last_from(&text), Some(("Folder/01 Intro.mp3".into(), 83.46, 1.25)));
         // a file from before the speed was kept reads as 1x, and a speed stays in the range the player offers
         assert_eq!(last_from("a.mp3\t12.5\n"), Some(("a.mp3".into(), 12.5, 1.0)));
@@ -6130,6 +6175,15 @@ mod tests {
         // a slider step lands on slightly-off floats; two decimals keep the label clean
         assert_eq!(speed_text(1.2500001), "1.25x");
         assert_eq!(speed_text(0.79999995), "0.8x");
+        // the slider's steps are 0.025, so three decimals are shown when they matter
+        assert_eq!(speed_text(1.025), "1.025x");
+        assert_eq!(speed_text(1.05), "1.05x");
+        assert_eq!(speed_text(1.075), "1.075x");
+        assert_eq!(speed_text(2.0), "2x");
+        assert_eq!(speed_text(1.0249999), "1.025x");
+        // a speed saved with three decimals comes back the same
+        let saved = last_text("a.mp3", 0.0, 1.075);
+        assert_eq!(last_from(&saved), Some(("a.mp3".into(), 0.0, 1.075)));
     }
 
     #[test]
@@ -6141,6 +6195,37 @@ mod tests {
         assert_eq!(cover_file(png, ""), "cover.png");
         // a picture whose format isn't one of the known ones is saved as jpg, the common one
         assert_eq!(cover_file(b"not a picture", "Track 1"), "Track 1.jpg");
+    }
+
+    #[test]
+    fn a_picked_cover_comes_from_the_file_that_has_it() {
+        // a song showing another song's picture has to read that song's file, not its own, even
+        // when it comes first in the list; picks can also point at a song that borrows its picture
+        let mut app = App::new();
+        app.songs = vec![song("Borrower", "", &[]), song("Middle", "", &[]), song("Source", "", &[])];
+        for (i, (key, art)) in [("Borrower.mp3", 10u64), ("Middle.mp3", 20), ("Source.mp3", 30)].iter().enumerate() {
+            app.songs[i].key = key.to_string();
+            app.songs[i].path = PathBuf::from(format!("/nowhere/{key}"));
+            app.songs[i].art = *art;
+        }
+        app.art_picks.insert("Borrower.mp3".into(), "Middle.mp3".into());
+        app.art_picks.insert("Middle.mp3".into(), "Source.mp3".into());
+        app.apply_art_picks();
+        assert_eq!(app.songs[0].art, 30);
+        assert_eq!(app.songs[1].art, 30);
+        assert_eq!(app.songs[2].art, 30);
+        // the bytes are asked of Source's file, not the borrower's
+        assert_eq!(app.art_song(30), Some(2));
+        // a pick to a song that isn't on the card any more falls back to the song's own picture
+        app.art_picks.insert("Borrower.mp3".into(), "Gone.mp3".into());
+        app.apply_art_picks();
+        assert_eq!(app.songs[0].art, art_of(&app.songs[0].path));
+        // a pick in a circle leaves each song with its own picture instead of looping
+        app.art_picks.insert("Borrower.mp3".into(), "Middle.mp3".into());
+        app.art_picks.insert("Middle.mp3".into(), "Borrower.mp3".into());
+        app.apply_art_picks();
+        assert_eq!(app.songs[0].art, art_of(&app.songs[0].path));
+        assert_eq!(app.songs[1].art, art_of(&app.songs[1].path));
     }
 
     #[test]
@@ -6179,5 +6264,37 @@ mod tests {
         let missing = Path::new("/nowhere/cardify-test-card");
         assert!(store_save(missing, &[("last.txt".into(), "a.mp3\t0.00\t1.00\n".into())]).is_err());
         assert!(!spare_store(missing).exists());
+    }
+
+    #[test]
+    fn an_answer_for_another_card_is_not_written_to_this_one() {
+        // the Spotify request and the video copy run on their own threads; when the answer comes
+        // back after another card was opened, it belongs to the old card and this card is left alone
+        let mut app = App::new();
+        app.root = PathBuf::from("/nowhere/cardify-test-a");
+        app.playlists.insert("Gym".into(), vec![]);
+        let (tx, rx) = mpsc::channel();
+        app.spotify_tx = tx.clone();
+        app.spotify_rx = rx;
+        let list = || spotify::Playlist { name: "Gym".into(), cover: String::new(), tracks: vec![], total: 0 };
+        tx.send(SpotifyDone::Linked("Gym".into(), PathBuf::from("/nowhere/cardify-test-b"), Ok(list()), Some(("access".into(), String::new())))).unwrap();
+        app.spotify_done();
+        assert!(app.linked.is_none());
+        assert!(!app.spotify_links.contains_key("Gym"));
+        // the fresh access token is this Mac's, not the card's, so it is kept either way
+        assert_eq!(app.token.as_deref(), Some("access"));
+        // the same card, but the playlist was deleted while Spotify was being asked: it is not brought back
+        tx.send(SpotifyDone::Linked("Gym".into(), app.root.clone(), Ok(list()), None)).unwrap();
+        app.playlists.remove("Gym");
+        app.spotify_done();
+        assert!(!app.playlists.contains_key("Gym"));
+        assert!(app.linked.is_none());
+
+        let (vtx, vrx) = mpsc::channel();
+        app.video_tx = vtx.clone();
+        app.video_rx = vrx;
+        vtx.send((PathBuf::from("/nowhere/cardify-test-b"), "Song.mp3".into(), "Song.mp4".into(), Ok(()))).unwrap();
+        app.finish_videos();
+        assert!(app.videos.is_empty());
     }
 }
