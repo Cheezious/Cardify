@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.14
+
+### Improved
+- The speed popup is back beside the speed slider: the speed shown next to the slider is now a menu that lists every speed the slider can set, from 0.25x to 5x in 0.025 steps (1x, 1.025x, 1.05x, 1.075x, 1.1x and so on), opening at the speed you are on. Clicking one sets it straight away, and the slider still sets any speed too.
+
+### Fixed
+- The Full screen button on the Visualizer page now also fullscreens the visualizer's own window when it is popped out or in picture in picture; before, it only flipped the button to "Shrink" without resizing the window.
+- Removing the only card from the list stops a music video playing from it instead of leaving it playing with no card open.
+- Crossing into a new year with Cardify left open keeps the finished year's play counts in Most played and suggestions instead of dropping them to zero until the next launch.
+- Dragging the progress bar near the end of a file whose tag and decoder disagree about its length no longer ends the song and moves to the next one. The bar, the 5-second skip and the DJ timeline now trust the shorter length the number keys already used, and show it as the total.
+- Suggestions are only worked out when the Made For You page is open, instead of at the start of nearly every song, which could pause the app for a moment on a big card.
+
 ## 0.2.13
 
 ### Improved

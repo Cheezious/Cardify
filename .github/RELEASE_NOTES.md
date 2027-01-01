@@ -1,6 +1,12 @@
 Cardify plays the music on a music card (the kind with a microSD card in it), or any music folder.
 
-**What's new in 0.2.13**
+**What's new in 0.2.14**
+
+- **The speed popup is back.** The speed shown beside the slider is a menu again, now listing every speed the slider can set: 0.25x to 5x in 0.025 steps (1x, 1.025x, 1.05x, 1.075x, 1.1x and so on). It opens at the speed you are on, and clicking one sets it straight away; the slider still works as before.
+- **The progress bar trusts the real length.** On files whose tags and decoder disagree about how long they are, dragging near the end (or holding Forward) could end the song and jump to the next one. The bar, the 5-second skip and the DJ timeline now use the shorter length the number keys already used, and show it as the total.
+- **Smaller fixes.** Full screen on the Visualizer page now fullscreens its popped-out or picture-in-picture window too; removing the last card stops a video playing from it; crossing into a new year keeps the finished year's play counts in Most played; suggestions are only worked out when the Made For You page is open, so a big card no longer pauses at each track change.
+
+**What was in 0.2.13**
 
 - **Finer speed steps.** The speed slider now steps in 0.025, so speeds like 1.025x, 1.05x and 1.075x can be picked, and the number beside it shows three decimals when they matter. The speed saved on the card keeps three decimals too.
 - **Covers picked from another song stay put.** A cover picked from another song used to go back to the song's own cover after Cardify restarted, and Save cover saved the song's own picture instead of the borrowed one. Picks now resolve to the file that carries the picture, and songs borrowing a cover follow it when the song it came from gets a new one.
@@ -75,13 +81,13 @@ Cardify plays the music on a music card (the kind with a microSD card in it), or
 
 | Your computer | File |
 | --- | --- |
-| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.13-macos-arm64.dmg` |
-| Windows PC | `Cardify_0.2.13_x64-setup.exe` (or the `.msi`) |
-| Windows PC, nothing installed | `Cardify-0.2.13-windows-x64-portable.zip` |
-| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.13_amd64.deb` |
-| Linux PC (most others) | `cardify_0.2.13_x86_64.AppImage` |
-| Linux PC, nothing installed | `Cardify-0.2.13-linux-x64.tar.gz` |
-| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.13-android.apk` |
+| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.14-macos-arm64.dmg` |
+| Windows PC | `Cardify_0.2.14_x64-setup.exe` (or the `.msi`) |
+| Windows PC, nothing installed | `Cardify-0.2.14-windows-x64-portable.zip` |
+| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.14_amd64.deb` |
+| Linux PC (most others) | `cardify_0.2.14_x86_64.AppImage` |
+| Linux PC, nothing installed | `Cardify-0.2.14-linux-x64.tar.gz` |
+| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.14-android.apk` |
 
 **The first time on a Mac.** Cardify is signed ad hoc, not by Apple, so macOS may say it "can't be opened" or "is damaged". After dragging it to Applications, paste this into Terminal once:
 

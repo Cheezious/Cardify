@@ -1334,6 +1334,7 @@ impl App {
                 self.now = None;
                 self.queue.clear();
                 self.sink = None;
+                self.video = None;
                 self.length = 0.0;
                 self.seek_len = 0.0;
                 self.heard = 0.0;
@@ -2242,7 +2243,8 @@ impl App {
         let year = chrono::Local::now().year();
         if year != self.year && !self.songs.is_empty() {
             self.save_stats();
-            self.past_years.push(self.year);
+            for (key, stat) in &self.stats { *self.past_plays.entry(key.clone()).or_default() += stat.plays; }
+            if !self.past_years.contains(&self.year) { self.past_years.push(self.year); }
             self.year = year;
             self.stats = load_stats(&self.root, year);
         }
@@ -2348,6 +2350,7 @@ impl App {
     // what you listen to next: worked out from what you play, how the music is
     // tagged, and who else is on the card (see `suggest`)
     fn suggestions_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        self.refresh_suggestions();
         let heading = egui::RichText::new("Made For You").size(26.0).strong();
         egui::ScrollArea::vertical().id_source("suggestions").auto_shrink(false).show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -3042,7 +3045,8 @@ impl App {
     // jump backwards or forwards inside the current song
     fn skip(&mut self, seconds: f32) {
         if self.sink.is_none() { return; }
-        let to = (self.heard() + seconds).clamp(0.0, self.length.max(0.0));
+        let total = if self.seek_len > 0.0 { self.seek_len } else { self.length };
+        let to = (self.heard() + seconds).clamp(0.0, total.max(0.0));
         if self.jump_to(to).is_err() {
             self.status = "This file type can't skip around.".into();
         }
@@ -3668,7 +3672,8 @@ impl App {
     // progress bar: drag or click it to jump around the song
     fn progress(&mut self, ui: &mut egui::Ui) {
         let time = |s: f32| format!("{}:{:02}", s as u32 / 60, s as u32 % 60);
-        let mut pos = (if self.sink.is_some() { self.heard() } else { self.resume.unwrap_or(0.0) }).min(self.length);
+        let total = if self.seek_len > 0.0 { self.seek_len } else { self.length };
+        let mut pos = (if self.sink.is_some() { self.heard() } else { self.resume.unwrap_or(0.0) }).min(total);
         // the bar has a colour and a thickness of its own, set in the colours window
         let [r, g, b] = self.look.bar;
         let bar_colour = if self.look.bar == Look::default().bar { ui.visuals().selection.bg_fill } else { egui::Color32::from_rgb(r, g, b) };
@@ -3680,7 +3685,7 @@ impl App {
             ui::slim_slider(ui, self.look.bar_height);
             // the filled part of a slider is drawn in the selection colour
             ui.visuals_mut().selection.bg_fill = bar_colour;
-            let bar = egui::Slider::new(&mut pos, 0.0..=self.length.max(1.0)).show_value(false).trailing_fill(true);
+            let bar = egui::Slider::new(&mut pos, 0.0..=total.max(1.0)).show_value(false).trailing_fill(true);
             let live = self.sink.is_some();
             let knob = ui.add(bar);
             // while held still, replay one second from that spot instead of jumping every frame
@@ -3700,7 +3705,7 @@ impl App {
             } else if jump {
                 self.scrub = Some((pos, Instant::now()));
             }
-            ui.add_sized([label_w, 18.0], egui::Label::new(egui::RichText::new(time(self.length)).size(12.5).color(ui.visuals().weak_text_color())));
+            ui.add_sized([label_w, 18.0], egui::Label::new(egui::RichText::new(time(total)).size(12.5).color(ui.visuals().weak_text_color())));
         });
     }
 
@@ -4385,7 +4390,6 @@ impl eframe::App for App {
         }
         self.dj_repaint(ctx);
         if self.view != View::Visualizer { self.own_flush(); }
-        self.refresh_suggestions();
         let mut actions = chrome::native_actions();
         actions.extend(chrome::shortcuts(ctx, typing));
         let own_frame = chrome::uses_own_frame(self.prefs.desktop_frame);
@@ -4615,7 +4619,21 @@ impl eframe::App for App {
                             if let Some(s) = &self.sink { s.set_speed(self.speed); }
                         }
                         if (speed.changed() && !speed.dragged()) || speed.drag_stopped() { self.save_last(); }
-                        ui.add_sized([52.0, 18.0], egui::Label::new(egui::RichText::new(speed_text(self.speed)).size(12.5).color(ui.visuals().weak_text_color())));
+                        let speed_popup = ui.make_persistent_id("speed").with("popup");
+                        let first = !ui.ctx().data(|d| d.get_temp::<bool>(speed_popup).unwrap_or(false));
+                        egui::ComboBox::from_id_source("speed").width(62.0).height(320.0).selected_text(speed_text(self.speed)).show_ui(ui, |ui| {
+                            for k in 0..=190 {
+                                let x = (0.25_f64 + k as f64 * 0.025) as f32;
+                                let here = (self.speed - x).abs() < 0.0125;
+                                let row = ui.selectable_value(&mut self.speed, x, speed_text(x));
+                                if first && here { row.scroll_to_me(Some(egui::Align::Center)); }
+                                if row.clicked() {
+                                    if let Some(s) = &self.sink { s.set_speed(x); }
+                                    self.save_last();
+                                }
+                            }
+                        }).response.on_hover_text("Pick a speed from the list, or drag the slider for any other");
+                        ui.ctx().data_mut(|d| d.insert_temp(speed_popup, ui.memory(|m| m.is_popup_open(speed_popup))));
                         let (icon, tip) = if self.mini { (Icon::Expand, "Back to the full window") } else { (Icon::Shrink, "Mini player: just this bar, on top of other windows") };
                         if ui::icon_button(ui, icon, 32.0, self.mini).on_hover_text(tip).clicked() { mini_toggle = true; }
                         self.right_w = ui.cursor().left() - x0;
@@ -4905,7 +4923,7 @@ impl App {
         if !playing && self.dj_len.0 != key {
             self.dj_len = (key.clone(), lofty::read_from_path(&self.songs[i].path).map_or(0.0, |f| f.properties().duration().as_secs_f32()));
         }
-        let total = if playing { self.seek_len.max(self.length) } else { self.dj_len.1 };
+        let total = if playing { if self.seek_len > 0.0 { self.seek_len } else { self.length } } else { self.dj_len.1 };
         let (mut jump, mut use_time, mut remove_cue, mut mark_a, mut mark_b, mut use_part, mut remove_part) = (None, None, None, false, false, None, None);
         let (mut start_play, mut take_now, mut clear_part, mut play_song) = (false, false, false, None);
         let mut cue_text = self.dj_time.clone();
@@ -5195,6 +5213,9 @@ impl App {
                 if was == video::Place::Inline {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.vis_full));
                     if self.vis_full { self.view = View::Visualizer; }
+                } else {
+                    let id = egui::ViewportId::from_hash_of(("cardify_visualizer", was as u8));
+                    ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Fullscreen(self.vis_full));
                 }
                 return;
             }

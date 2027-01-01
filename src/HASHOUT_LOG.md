@@ -919,3 +919,58 @@ blocked on `accept` forever, so closing the browser tab without signing in left 
 and the Sign in button disabled for the rest of the session; it now polls with a five minute
 deadline and sets a read timeout on the browser's connection, and a timeout comes back as an
 error that clears `login_open`.
+
+## src/main.rs · the speed popup is back beside the slider
+
+### the player bar's speed ComboBox
+- refers-to: src/main.rs :: update (player bar, speed); speed_text
+- kind: rationale
+- logged: v0.2.14 · 1 January 2027
+
+The 0.2.12 slider replaced the fixed-speed popup. It is back beside the slider: the ComboBox that
+shows the speed now sits where the plain label was, shows `speed_text(self.speed)`, and lists
+every speed the slider can set, 0.25x to 5x in 0.025 steps, generated on the same grid as the
+slider's `step_by(0.025)` (relative to the range start in f64, then cast to f32) so a value picked
+on the slider is the one the list marks as selected. Clicking a row sets the sink's speed and
+saves `last.txt`. With 191 rows the popup is tall (height 320) and scrollable; on the first frame
+it opens, the row nearest the current speed calls `scroll_to_me`, its response kept in egui's
+temp memory as the popup's open state from the previous frame, so the list starts at the speed
+you are on instead of at 0.25x and the user's own scrolling is not overridden afterwards.
+
+## src/main.rs · visualizer full screen in its own window, the last card's video, the year turning over
+
+### vis_ask, forget_card, track_listening
+- refers-to: src/main.rs :: vis_ask (Ask::Full arm), vis_windows, forget_card (no cards left), track_listening (year rollover)
+- kind: rationale
+- logged: v0.2.14 · 1 January 2027
+
+`vis_ask(Ask::Full)` only sent `ViewportCommand::Fullscreen` on the main context when the visualizer
+was inline; with it in its own window or picture in picture, the Full screen button on the
+Visualizer page flipped `vis_full` and nothing else, so the button showed "Shrink" over a window
+that was not full screen and the next click did nothing. It now sends the command to the
+`cardify_visualizer` viewport id for that place (`send_viewport_cmd_to`), which the window picks
+up on its next frame; the window's own Full and Escape still go through the viewport closure as
+before. `forget_card` clearing everything for the last card left `self.video` playing; it now
+clears it, and the full-screen branch in `update` leaves full screen as it already does when a
+video disappears. In `track_listening`, when the clock passes into a new year the finished year's
+plays are added to `past_plays` before `stats` is reloaded, so `plays` keeps the history until the
+next launch (and `past_years` is not given the same year twice).
+
+## src/main.rs · the bar's total, and suggestions worked out only when shown
+
+### progress, skip, dj_page, suggestions_page, update
+- refers-to: src/main.rs :: progress, skip, dj_page (total), suggestions_page, refresh_suggestions, update
+- kind: rationale
+- logged: v0.2.14 · 1 January 2027
+
+`play` works out `seek_len` as the shorter of the tag's length and the decoder's (some MP3s
+disagree), and `seek_to` uses it so a jump never lands past the real end. The progress bar, the
+5-second skip and the DJ timeline still used `length`, so dragging to the last part of such a file
+(or holding Forward near the end) asked for a place past the real end, the song ended on the spot
+and the next one started. All three now use `seek_len` when it is known, as `seek_to` does, and
+the bar and the DJ page show that total too. `refresh_suggestions` ran from `update` every frame
+and rebuilt the suggestions whenever the recent list or the play total changed, which is at the
+start of nearly every song, though they are only drawn on the Made For You page; `suggest` walks
+every song against the recent list and every genre and label, on a big card a pause at each track
+change. It now runs at the top of `suggestions_page`, and the Shuffle button still calls it on the
+click.
