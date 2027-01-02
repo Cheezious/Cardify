@@ -54,7 +54,7 @@ struct Linked {
 // playlist carries the card it was asked for, so an answer that arrives after another card
 // was opened is not written to the wrong card
 enum SpotifyDone {
-    Linked(String, PathBuf, Result<spotify::Playlist, String>, Option<(String, String)>),
+    Linked(String, PathBuf, Result<spotify::Playlist, String>, Option<(String, String)>, Option<String>),
     SignedIn(Result<(String, String), String>),
 }
 
@@ -676,10 +676,6 @@ fn card_read(root: &Path, name: &str) -> String {
         .unwrap_or_else(|| fs::read_to_string(root.join(name)).unwrap_or_default())
 }
 
-fn card_has(root: &Path, name: &str) -> bool {
-    store_sections(root).iter().any(|(n, _)| n == name) || root.join(name).is_file()
-}
-
 fn card_text(root: &Path, name: &str) -> std::io::Result<String> { Ok(card_read(root, name)) }
 
 fn card_write(root: &Path, name: &str, text: impl AsRef<str>) -> std::io::Result<()> {
@@ -802,12 +798,231 @@ fn same_track(song: &Song, track: &spotify::Track, known: &HashSet<String>) -> b
 struct Stat { plays: u32, seconds: f32, artist: String, album: String, name: String }
 
 fn load_stats(root: &Path, year: i32) -> HashMap<String, Stat> {
-    card_text(root, &format!("wrapped-{year}.txt")).unwrap_or_default().lines().filter_map(|l| {
+    stats_from(&card_text(root, &format!("wrapped-{year}.txt")).unwrap_or_default())
+}
+
+fn stats_from(text: &str) -> HashMap<String, Stat> {
+    text.lines().filter_map(|l| {
         let f: Vec<&str> = l.split('\t').collect();
         if f.len() != 6 { return None; }
         let stat = Stat { plays: f[0].parse().ok()?, seconds: f[1].parse().ok()?, artist: f[2].into(), album: f[3].into(), name: f[4].into() };
         Some((f[5].to_string(), stat))
     }).collect()
+}
+
+// what the card probe thread found: whether the open card is there (or where macOS put it again
+// after a reinsert), the fingerprint of its songs, and which of the listed cards are connected
+struct Probe { generation: u32, root: PathBuf, found: Option<PathBuf>, sig: Option<u64>, cards: Vec<(PathBuf, bool)> }
+
+// what refresh() keeps while the card is read again, put back once the new songs are in
+struct Restore {
+    before: usize,
+    sink: Option<Sink>,
+    view: View,
+    playing: Option<String>,
+    queue: Vec<String>,
+    heard: (f32, f32, f32, bool, f32),
+    marks: (String, Option<f32>, Option<f32>, bool, String, String),
+}
+
+// everything read off the card when it opens, gathered on its own thread so the window keeps
+// answering while a slow card, or one with thousands of songs, is read
+struct CardData {
+    songs: Vec<Song>,
+    liked: HashSet<String>,
+    positions: HashMap<String, u32>,
+    year: i32,
+    january: bool,
+    stats: HashMap<String, Stat>,
+    wrapped: HashMap<i32, HashMap<String, Stat>>,
+    past_years: Vec<i32>,
+    past_plays: HashMap<String, u32>,
+    recent: Vec<String>,
+    moves: HashMap<String, (String, String)>,
+    art_picks: HashMap<String, String>,
+    playlist_icons: HashMap<String, String>,
+    spotify_links: HashMap<String, String>,
+    genres: HashMap<String, String>,
+    labels: HashMap<String, String>,
+    playlists: BTreeMap<String, Vec<String>>,
+    playlist_order: Vec<String>,
+    videos: HashMap<String, String>,
+    clips: Vec<Clip>,
+    cues: HashMap<String, Vec<f32>>,
+    loops: HashMap<String, Vec<(f32, f32)>>,
+    last: Option<(String, f32, f32, f32)>,
+    untagged: Option<usize>,
+}
+
+fn album_key_in(root: &Path, id: &AlbumId) -> String {
+    let group = Path::new(&id.1).strip_prefix(root).map_or(id.1.clone(), |p| p.to_string_lossy().replace('\\', "/"));
+    format!("album\t{}\t{group}", id.0)
+}
+
+fn split_artists_in(songs: &mut [Song]) {
+    let known: HashSet<String> = songs.iter().map(|s| s.artist.clone()).collect();
+    for song in songs { song.artists = artists_of(&song.artist, &known); }
+}
+
+fn pick_end_in(songs: &[Song], picks: &HashMap<String, String>, key: &str) -> Option<usize> {
+    let mut key = key.to_string();
+    let mut seen: HashSet<String> = HashSet::new();
+    while let Some(source) = picks.get(&key) {
+        if !seen.insert(key.clone()) { return None; }
+        let j = songs.iter().position(|s| &s.key == source)?;
+        key = songs[j].key.clone();
+        if !picks.contains_key(&key) { return Some(j); }
+    }
+    None
+}
+
+fn apply_art_picks_in(songs: &mut [Song], picks: &HashMap<String, String>) {
+    for i in 0..songs.len() {
+        if !picks.contains_key(&songs[i].key) { continue; }
+        let art = match pick_end_in(songs, picks, &songs[i].key) {
+            Some(j) if j != i => songs[j].art,
+            _ => art_of(&songs[i].path),
+        };
+        songs[i].art = art;
+    }
+}
+
+fn find_clips_in(root: &Path, videos: &HashMap<String, String>, songs: &[Song]) -> Vec<Clip> {
+    let mut dirs = vec![root.to_path_buf(), root.join("videos")];
+    for e in fs::read_dir(root).into_iter().flatten().filter_map(Result::ok) {
+        let name = e.file_name().to_string_lossy().to_lowercase();
+        if ["videos", "music videos", "music video", "clips"].contains(&name.as_str()) { dirs.push(e.path()); }
+    }
+    let mut seen: Vec<PathBuf> = Vec::new();
+    dirs.retain(|dir| match fs::canonicalize(dir) {
+        Ok(real) => !seen.contains(&real) && { seen.push(real); true },
+        Err(_) => false,
+    });
+    let mut found: Vec<(String, String)> = Vec::new();
+    for dir in dirs {
+        for e in fs::read_dir(&dir).into_iter().flatten().filter_map(Result::ok) {
+            let path = e.path();
+            let Some(file) = path.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')) else { continue };
+            let Some(ext) = path.extension().and_then(|x| x.to_str()).map(str::to_lowercase) else { continue };
+            if !VIDEO.contains(&ext.as_str()) || !path.is_file() { continue; }
+            if !found.iter().any(|(_, name)| *name == file) {
+                let path = path.strip_prefix(root).map_or(file.clone(), |p| p.to_string_lossy().into_owned());
+                found.push((path, file));
+            }
+        }
+    }
+    let mut clips: Vec<Clip> = found.into_iter().map(|(path, file)| Clip { path, key: None, name: file.clone(), artist: String::new(), file }).collect();
+    for clip in &mut clips {
+        clip.key = videos.iter().find(|(_, name)| **name == clip.file).map(|(key, _)| key.clone());
+        if clip.key.is_none() {
+            let stem = clip.file_stem().to_lowercase();
+            clip.key = (0..songs.len()).find(|&i| {
+                let song = &songs[i];
+                let name = song.name.to_lowercase();
+                if name.is_empty() { return false; }
+                if stem == name { return true; }
+                let after = |text: &str| stem.strip_prefix(text).and_then(|rest| rest.chars().next());
+                if after(&name).is_some_and(|c| c == '(' || c == '[') { return true; }
+                if song.artist.is_empty() { return false; }
+                let whole = format!("{} - {name}", song.artist.to_lowercase());
+                stem == whole || after(&whole).is_some_and(|c| c.is_whitespace() || c == '(' || c == '[' || c == '-')
+            }).map(|i| songs[i].key.clone());
+        }
+        if let Some(song) = clip.key.as_ref().and_then(|k| songs.iter().find(|s| &s.key == k)) {
+            clip.name = song.name.clone();
+            clip.artist = song.artist.clone();
+        }
+    }
+    clips.sort_by_key(|c| (c.name.to_lowercase(), c.file.clone()));
+    clips
+}
+
+fn load_card(root: &Path) -> CardData {
+    card_migrate(root);
+    let sections = store_sections(root);
+    let read = |name: &str| -> String {
+        sections.iter().find(|(n, _)| n == name).map(|(_, t)| t.clone())
+            .unwrap_or_else(|| fs::read_to_string(root.join(name)).unwrap_or_default())
+    };
+    let has = |name: &str| sections.iter().any(|(n, _)| n == name) || root.join(name).is_file();
+    let mut songs: Vec<Song> = walkdir::WalkDir::new(root)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'))
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_file())
+        .filter_map(|e| {
+            let path = e.into_path();
+            let ext = path.extension()?.to_str()?.to_lowercase();
+            if !AUDIO.contains(&ext.as_str()) { return None; }
+            let key = path.strip_prefix(root).ok()?.to_string_lossy().replace('\\', "/");
+            let name = nfc(&path.file_stem()?.to_string_lossy());
+            let folder = path.parent()?.file_name().map_or("Card".into(), |f| nfc(&f.to_string_lossy()));
+            let Tags { album, artist, order, name: title, missing } = tags(&path, &folder);
+            let name = title.unwrap_or(name);
+            let art = art_of(&path);
+            Some(Song { path, key, name, folder, orig: album.clone(), album, artist, artists: vec![], order, missing, art })
+        })
+        .collect();
+    split_artists_in(&mut songs);
+    let liked = read("liked.txt").lines().map(String::from).collect();
+    let positions = read("order.txt").lines().filter_map(|l| l.split_once('\t'))
+        .filter_map(|(n, key)| Some((key.to_string(), n.parse().ok()?))).collect();
+    let today = chrono::Local::now();
+    let year = today.year();
+    let stats = stats_from(&read(&format!("wrapped-{year}.txt")));
+    let past_years: Vec<i32> = (2026..year).filter(|y| has(&format!("wrapped-{y}.txt"))).collect();
+    let mut wrapped: HashMap<i32, HashMap<String, Stat>> = HashMap::new();
+    for &y in &past_years { wrapped.insert(y, stats_from(&read(&format!("wrapped-{y}.txt")))); }
+    let mut past_plays: HashMap<String, u32> = HashMap::new();
+    for year_stats in wrapped.values() {
+        for (key, stat) in year_stats { *past_plays.entry(key.clone()).or_default() += stat.plays; }
+    }
+    let recent = read("recent.txt").lines().map(String::from).collect();
+    let moves: HashMap<String, (String, String)> = read("albums.txt").lines().filter_map(|l| {
+        let f: Vec<&str> = l.split('\t').collect();
+        (f.len() == 3).then(|| (f[0].to_string(), (f[1].to_string(), f[2].to_string())))
+    }).collect();
+    let existing: HashMap<String, AlbumId> = songs.iter().map(|s| (album_key_in(root, &s.orig), s.orig.clone())).collect();
+    for song in &mut songs {
+        if let Some((title, group)) = moves.get(&song.key) {
+            let key = format!("album\t{title}\t{group}");
+            song.album = existing.get(&key).cloned().unwrap_or((title.clone(), group.clone()));
+        }
+    }
+    let art_picks: HashMap<String, String> = read("covers.txt").lines().filter_map(|l| l.split_once('\t'))
+        .map(|(key, source)| (key.to_string(), source.to_string())).collect();
+    apply_art_picks_in(&mut songs, &art_picks);
+    let mut playlist_icons: HashMap<String, String> = HashMap::new();
+    let mut spotify_links: HashMap<String, String> = HashMap::new();
+    for line in read("playlist-icons.txt").lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        if f.len() < 2 { continue; }
+        if !f[1].is_empty() { playlist_icons.insert(f[0].to_string(), f[1].to_string()); }
+        if let Some(link) = f.get(2).filter(|l| !l.is_empty()) { spotify_links.insert(f[0].to_string(), link.to_string()); }
+    }
+    let genres = read("genres.txt").lines().filter_map(|l| l.split_once('\t')).map(|(genre, key)| (key.to_string(), genre.to_string())).collect();
+    let labels = read("labels.txt").lines().filter_map(|l| l.split_once('\t')).map(|(label, key)| (key.to_string(), label.to_string())).collect();
+    let mut playlists: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for line in read("playlists.txt").lines() {
+        if let Some((name, key)) = line.split_once('\t') {
+            let list = playlists.entry(name.into()).or_default();
+            if !key.is_empty() { list.push(key.into()); }
+        }
+    }
+    let playlist_order = read("playlist-order.txt").lines().map(String::from).collect();
+    let videos: HashMap<String, String> = read("videos.txt").lines().filter_map(|l| l.split_once('\t'))
+        .map(|(key, name)| (key.to_string(), name.to_string())).collect();
+    let clips = find_clips_in(root, &videos, &songs);
+    let cues = cues_from(&read("cues.txt"));
+    let loops = loops_from(&read("loops.txt"));
+    let last = last_from(&read("last.txt")).map(|(key, at, speed)| {
+        let total = songs.iter().position(|s| s.key == key)
+            .map_or(-1.0, |i| lofty::read_from_path(&songs[i].path).map_or(0.0, |f| f.properties().duration().as_secs_f32()));
+        (key, at, speed, total)
+    });
+    let untagged = { let n = songs.iter().filter(|s| s.missing != 0).count(); (n > 0).then_some(n) };
+    CardData { songs, liked, positions, year, january: today.month() == 1, stats, wrapped, past_years, past_plays, recent, moves, art_picks, playlist_icons, spotify_links, genres, labels, playlists, playlist_order, videos, clips, cues, loops, last, untagged }
 }
 
 // adds up one kind of thing (artists, albums or songs) and shows the biggest
@@ -1132,15 +1347,27 @@ struct App {
     video_tx: mpsc::Sender<(PathBuf, String, String, Result<(), String>)>,
     video_rx: mpsc::Receiver<(PathBuf, String, String, Result<(), String>)>,
     status: String,
-    // watching the card for songs added or removed while the app is open
-    watch_tx: mpsc::Sender<(u32, PathBuf, u64)>,
-    watch_rx: mpsc::Receiver<(u32, PathBuf, u64)>,
+    // watching the card for songs added or removed while the app is open, and for whether each
+    // listed card is there, on a thread of its own so the window never waits on a stuck card
+    watch_tx: mpsc::Sender<Probe>,
+    watch_rx: mpsc::Receiver<Probe>,
     watch_last: Instant,
     watch_busy: bool,
     watch_gen: u32,
     card_sig: Option<u64>,
     pending_sig: Option<u64>,
     new_on_card: bool,
+    cards_here: HashMap<PathBuf, bool>,
+    probe_found: Option<Option<PathBuf>>,
+    // the card's data is read on its own thread; `loading` is the card being read now
+    load_tx: mpsc::Sender<(u32, PathBuf, CardData)>,
+    load_rx: mpsc::Receiver<(u32, PathBuf, CardData)>,
+    loading: Option<PathBuf>,
+    load_gen: u32,
+    pending_restore: Option<Restore>,
+    reopen_after_insert: bool,
+    pending_status: Option<String>,
+    wrapped: HashMap<i32, HashMap<String, Stat>>,
     // the cards and folders you have added, the open one first, kept in .card-player-card one path a line
     card_list: Vec<PathBuf>,
 }
@@ -1158,9 +1385,12 @@ impl App {
         let client_id = load_client_id();
         let token = load_token();
         let (watch_tx, watch_rx) = mpsc::channel();
+        let (load_tx, load_rx) = mpsc::channel();
         Self {
             card_list: cards,
-            watch_tx, watch_rx, watch_last: Instant::now(), watch_busy: false, watch_gen: 0, card_sig: None, pending_sig: None, new_on_card: false,
+            watch_tx, watch_rx, watch_last: Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now), watch_busy: false, watch_gen: 0, card_sig: None, pending_sig: None, new_on_card: false,
+            cards_here: HashMap::new(), probe_found: None,
+            load_tx, load_rx, loading: None, load_gen: 0, pending_restore: None, reopen_after_insert: false, pending_status: None, wrapped: HashMap::new(),
             stats: HashMap::new(), year: chrono::Local::now().year(), past_years: vec![],
             scrub: None, recent: vec![], past_plays: HashMap::new(), labels: HashMap::new(), filter: String::new(), heard: 0.0, counted: false, last_pos: 0.0, unsaved: 0.0,
             video: None, video_place: video::Place::Inline, video_full: false, vis_place: video::Place::Inline, vis_full: false, mini: false, dropped: Default::default(), drop_pending: None, media: None, events: None, reported: None,
@@ -1178,7 +1408,7 @@ impl App {
     fn take_drops(&mut self, ctx: &egui::Context) {
         let done: Vec<String> = std::mem::take(&mut *self.dropped.lock().unwrap_or_else(|e| e.into_inner()));
         if let Some(last) = done.last() {
-            self.refresh();
+            if self.refresh() { self.pending_status = Some(last.clone()); }
             self.status = last.clone();
         }
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
@@ -1220,7 +1450,7 @@ impl App {
             if self.songs.is_empty() || paths.iter().all(|p| !VIDEO.contains(&ext(p).as_str())) { self.status = "Drop music files (MP3, M4A, WAV, FLAC, OGG), a music folder, or a video.".into(); }
             return;
         }
-        if self.songs.is_empty() {
+        if self.songs.is_empty() && self.loading.is_none() {
             if let Some(parent) = songs[0].parent() { self.open(parent.to_path_buf()); }
             return;
         }
@@ -1302,7 +1532,9 @@ impl App {
     fn add_card(&mut self) {
         let Some(dir) = rfd::FileDialog::new().pick_folder() else { return };
         self.open(dir);
-        self.status = format!("{} added to your cards", self.root.file_name().map(|n| nfc(&n.to_string_lossy())).unwrap_or_else(|| "Folder".into()));
+        let message = format!("{} added to your cards", self.root.file_name().map(|n| nfc(&n.to_string_lossy())).unwrap_or_else(|| "Folder".into()));
+        self.pending_status = Some(message.clone());
+        self.status = message;
     }
 
     fn forget_card(&mut self, root: &Path) {
@@ -1328,6 +1560,7 @@ impl App {
                 self.art_picks.clear();
                 self.videos.clear();
                 self.stats.clear();
+                self.wrapped.clear();
                 self.past_plays.clear();
                 self.cues.clear();
                 self.loops.clear();
@@ -1355,6 +1588,10 @@ impl App {
                 self.untagged = None;
                 self.view = View::All;
                 self.missing = false;
+                self.loading = None;
+                self.load_gen = self.load_gen.wrapping_add(1);
+                self.pending_restore = None;
+                self.pending_status = None;
                 self.status = "No cards listed. Add one to begin.".into();
             }
         } else {
@@ -1363,27 +1600,18 @@ impl App {
         }
     }
 
-    // notices when the card is pulled out or plugged back in
+    // notices when the card is pulled out or plugged back in, from what the probe thread last saw
     fn check_card(&mut self) {
         if self.root.as_os_str().is_empty() { return; }
-        // macOS can bring a card back as "NAME 1", so look for that too
-        let mut found = fs::read_dir(&self.root).is_ok().then(|| self.root.clone());
-        if found.is_none() && self.root.parent() == Some(Path::new("/Volumes")) {
-            let full = self.root.to_string_lossy().into_owned();
-            let base = full.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end();
-            found = [base.to_string(), format!("{base} 1"), format!("{base} 2")]
-                .into_iter().map(PathBuf::from).find(|p| fs::read_dir(p).is_ok());
-        }
+        let Some(found) = self.probe_found.clone() else { return; };
         match found {
             Some(root) if self.missing => {
+                if self.loading.is_some() { return; }
                 // give the card a few seconds to finish mounting before reading it
                 let ready = *self.ready_at.get_or_insert_with(|| Instant::now() + Duration::from_secs(3));
                 if Instant::now() >= ready {
+                    self.reopen_after_insert = true;
                     self.open(root);
-                    if self.songs.is_empty() {
-                        self.missing = true;
-                        self.ready_at = None;
-                    }
                 }
             }
             None => {
@@ -1392,6 +1620,9 @@ impl App {
                     self.missing = true;
                     self.video = None;
                     self.sink = None;
+                    self.pending_restore = None;
+                    self.loading = None;
+                    self.load_gen = self.load_gen.wrapping_add(1);
                     self.now = None;
                     self.queue.clear();
                     self.length = 0.0;
@@ -1409,6 +1640,7 @@ impl App {
                     self.covers.clear();
                     self.liked.clear();
                     self.stats.clear();
+                    self.wrapped.clear();
                     self.past_plays.clear();
                     self.positions.clear();
                     self.recent.clear();
@@ -1435,12 +1667,17 @@ impl App {
         }
     }
 
-    // checks the card every few seconds (off the main thread) for songs added or removed
+    // checks the card every few seconds (off the main thread): whether it is there, whether songs
+    // were added or removed, and which of the listed cards are connected
     fn watch_card(&mut self) {
-        let results: Vec<_> = self.watch_rx.try_iter().collect();
-        for (generation, root, sig) in results {
+        let results: Vec<Probe> = self.watch_rx.try_iter().collect();
+        for probe in results {
             self.watch_busy = false;
-            if generation != self.watch_gen || root != self.root || self.missing { continue; }
+            self.cards_here = probe.cards.into_iter().collect();
+            if probe.generation != self.watch_gen || probe.root != self.root { continue; }
+            self.probe_found = Some(probe.found.clone());
+            if self.missing || self.loading.is_some() { continue; }
+            let Some(sig) = probe.sig else { continue; };
             match self.card_sig {
                 None => self.card_sig = Some(sig),
                 Some(base) if base == sig => { self.new_on_card = false; self.pending_sig = None; }
@@ -1450,51 +1687,144 @@ impl App {
                 }
             }
         }
-        if self.missing || self.root.as_os_str().is_empty() || self.watch_busy || self.watch_last.elapsed() < Duration::from_secs(3) { return; }
+        if self.root.as_os_str().is_empty() || self.watch_busy || self.loading.is_some() { return; }
+        let wait = if self.missing { Duration::from_secs(1) } else { Duration::from_secs(3) };
+        if self.watch_last.elapsed() < wait { return; }
         self.watch_busy = true;
         self.watch_last = Instant::now();
-        let (generation, root, tx) = (self.watch_gen, self.root.clone(), self.watch_tx.clone());
+        let (generation, root, cards) = (self.watch_gen, self.root.clone(), self.cards());
+        let tx = self.watch_tx.clone();
         std::thread::spawn(move || {
-            let sig = card_signature(&root);
-            let _ = tx.send((generation, root, sig));
+            // macOS can bring a card back as "NAME 1", so look for that too
+            let found = if fs::read_dir(&root).is_ok() { Some(root.clone()) }
+                else if root.parent() == Some(Path::new("/Volumes")) {
+                    let full = root.to_string_lossy().into_owned();
+                    let base = full.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end();
+                    [base.to_string(), format!("{base} 1"), format!("{base} 2")]
+                        .into_iter().map(PathBuf::from).find(|p| fs::read_dir(p).is_ok())
+                } else { None };
+            let sig = found.as_ref().filter(|p| *p == &root).map(|p| card_signature(p));
+            let cards = cards.into_iter().map(|p| {
+                let here = if p == root { found.is_some() } else { fs::read_dir(&p).is_ok() };
+                (p, here)
+            }).collect();
+            let _ = tx.send(Probe { generation, root, found, sig, cards });
         });
     }
 
-    // reloads the card but keeps the current song playing and the page you're on
-    fn refresh(&mut self) {
-        if self.missing || self.root.as_os_str().is_empty() { return; }
-        let before = self.songs.len();
+    // reloads the card but keeps the current song playing and the page you're on; the card is read
+    // on its own thread, and the playing song, queue and page are put back when the new songs arrive
+    fn refresh(&mut self) -> bool {
+        if self.missing || self.root.as_os_str().is_empty() || self.loading.is_some() { return false; }
         let sink = self.sink.take();
-        let view = self.view.clone();
-        let playing = self.now.map(|i| self.songs[i].key.clone());
-        let queue: Vec<String> = self.queue.iter().map(|&i| self.songs[i].key.clone()).collect();
-        let heard = (self.length, self.seek_len, self.heard, self.counted, self.last_pos);
-        let marks = (self.dj_key.clone(), self.dj_a, self.dj_b, self.dj_on, self.dj_a_text.clone(), self.dj_b_text.clone());
+        self.pending_restore = Some(Restore {
+            before: self.songs.len(),
+            sink,
+            view: self.view.clone(),
+            playing: self.now.map(|i| self.songs[i].key.clone()),
+            queue: self.queue.iter().map(|&i| self.songs[i].key.clone()).collect(),
+            heard: (self.length, self.seek_len, self.heard, self.counted, self.last_pos),
+            marks: (self.dj_key.clone(), self.dj_a, self.dj_b, self.dj_on, self.dj_a_text.clone(), self.dj_b_text.clone()),
+        });
         self.open(self.root.clone());
-        let index: HashMap<String, usize> = self.songs.iter().enumerate().map(|(i, s)| (s.key.clone(), i)).collect();
-        self.now = playing.and_then(|k| index.get(&k).copied());
-        if !queue.is_empty() { self.queue = queue.iter().filter_map(|k| index.get(k).copied()).collect(); }
-        // if the playing song was deleted from the card, it stops
-        self.sink = if self.now.is_some() { sink } else { None };
-        if self.sink.is_some() {
-            (self.length, self.seek_len, self.heard, self.counted, self.last_pos) = heard;
+        true
+    }
+
+    // takes the card the loader thread has just read and puts it in front of the app
+    fn finish_load(&mut self) {
+        let done: Vec<(u32, PathBuf, CardData)> = self.load_rx.try_iter().collect();
+        for (generation, root, data) in done {
+            if generation != self.load_gen { continue; }
+            self.loading = None;
+            self.apply_card(root, data);
+            self.watch_last = Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now);
         }
-        if self.now.is_some() {
-            (self.dj_key, self.dj_a, self.dj_b, self.dj_on, self.dj_a_text, self.dj_b_text) = marks;
+    }
+
+    fn apply_card(&mut self, root: PathBuf, data: CardData) {
+        self.root = root;
+        self.songs = data.songs;
+        self.liked = data.liked;
+        self.positions = data.positions;
+        self.year = data.year;
+        self.stats = data.stats;
+        self.wrapped = data.wrapped;
+        self.past_years = data.past_years;
+        self.past_plays = data.past_plays;
+        self.recent = data.recent;
+        self.moves = data.moves;
+        self.art_picks = data.art_picks;
+        self.playlist_icons = data.playlist_icons;
+        self.spotify_links = data.spotify_links;
+        self.linked = None;
+        self.icons.clear();
+        self.genres = data.genres;
+        self.labels = data.labels;
+        self.playlists = data.playlists;
+        self.playlist_order = data.playlist_order;
+        self.videos = data.videos;
+        self.clips = data.clips;
+        self.cues = data.cues;
+        self.loops = data.loops;
+        self.untagged = data.untagged;
+        self.status = format!("{} songs found", self.songs.len());
+        if let Some((key, at, speed, total)) = data.last {
+            self.speed = speed;
+            if total >= 0.0 {
+                if let Some(i) = self.songs.iter().position(|s| s.key == key) {
+                    self.now = Some(i);
+                    self.length = total;
+                    self.seek_len = total;
+                    self.resume = resume_at(at, total);
+                    self.status = self.songs[i].name.clone();
+                }
+            }
+        }
+        // in January, open straight to last year's Wrapped
+        self.view = if data.january && self.past_years.contains(&(self.year - 1)) {
+            View::Wrapped(self.year - 1)
+        } else if matches!(self.view, View::Videos | View::Missing) && !self.songs.is_empty() {
+            // a page about this card's videos or tags needs the card, so it stays put
+            self.view.clone()
         } else {
-            self.resume = None;
+            View::All
+        };
+        if let Some(i) = self.now {
+            self.queue = self.visible();
+            if !self.queue.contains(&i) { self.queue = (0..self.songs.len()).collect(); }
         }
-        if self.sink.is_some() { self.resume = None; }
-        self.view = view;
-        if self.sink.is_none() { self.dj_on = false; }
+        if self.songs.is_empty() && self.reopen_after_insert {
+            self.missing = true;
+            self.ready_at = None;
+        }
+        self.reopen_after_insert = false;
+        if let Some(r) = self.pending_restore.take() {
+            let index: HashMap<String, usize> = self.songs.iter().enumerate().map(|(i, s)| (s.key.clone(), i)).collect();
+            self.now = r.playing.and_then(|k| index.get(&k).copied());
+            if !r.queue.is_empty() { self.queue = r.queue.iter().filter_map(|k| index.get(k).copied()).collect(); }
+            // if the playing song was deleted from the card, it stops
+            self.sink = if self.now.is_some() { r.sink } else { None };
+            if self.sink.is_some() {
+                (self.length, self.seek_len, self.heard, self.counted, self.last_pos) = r.heard;
+            }
+            if self.now.is_some() {
+                (self.dj_key, self.dj_a, self.dj_b, self.dj_on, self.dj_a_text, self.dj_b_text) = r.marks;
+            } else {
+                self.resume = None;
+            }
+            if self.sink.is_some() { self.resume = None; }
+            self.view = r.view;
+            if self.sink.is_none() { self.dj_on = false; }
+            let after = self.songs.len();
+            self.status = match after.cmp(&r.before) {
+                std::cmp::Ordering::Greater => format!("Refreshed: {} new song{}", after - r.before, if after - r.before == 1 { "" } else { "s" }),
+                std::cmp::Ordering::Less => format!("Refreshed: {} song{} removed", r.before - after, if r.before - after == 1 { "" } else { "s" }),
+                std::cmp::Ordering::Equal => format!("Refreshed: {after} songs"),
+            };
+        }
+        if let Some(status) = self.pending_status.take() { self.status = status; }
         self.reported = None;
         self.glow = None;
-        let after = self.songs.len();
-        self.status = match after.cmp(&before) {
-            std::cmp::Ordering::Greater => format!("Refreshed: {} new song{}", after - before, if after - before == 1 { "" } else { "s" }),
-            std::cmp::Ordering::Less => format!("Refreshed: {} song{} removed", before - after, if before - after == 1 { "" } else { "s" }),
-            std::cmp::Ordering::Equal => format!("Refreshed: {after} songs"),
-        };
     }
 
     // your own song order, saved on the card as "position<tab>file"
@@ -1536,22 +1866,26 @@ impl App {
         (self.positions.get(&s.key).copied().unwrap_or(u32::MAX), s.order)
     }
 
+    // starts reading a card. The scan (files, tags, cover hashes and cardify.txt) runs on its own
+    // thread and finish_load puts the result in; the window keeps drawing while it runs
     fn open(&mut self, root: PathBuf) {
         self.missing = false;
-        // start watching afresh; scans still in flight from before this load are ignored
+        // start watching afresh; probes still in flight from before this load are ignored
         self.watch_gen = self.watch_gen.wrapping_add(1);
         self.card_sig = None;
         self.pending_sig = None;
         self.new_on_card = false;
+        self.probe_found = None;
+        self.ready_at = None;
         let mut cards = self.card_list.clone();
         cards.retain(|p| p != &root);
         cards.insert(0, root.clone());
         self.card_list = cards;
         save_cards(&self.card_list);
-        card_migrate(&root);
-        self.sink = None;
         // a video belongs to the card it was started from; reloading the same card leaves it playing
-        if root != self.root { self.video = None; }
+        if root != self.root { self.video = None; self.pending_restore = None; }
+        self.root = root.clone();
+        self.sink = None;
         self.covers.clear();
         self.now = None;
         self.queue.clear();
@@ -1566,96 +1900,40 @@ impl App {
         self.fixes.clear();
         self.removing = None;
         self.edit = None;
-        self.songs = walkdir::WalkDir::new(&root)
-            .sort_by_file_name()
-            .into_iter()
-            // skip hidden files and folders inside the card
-            .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'))
-            .filter_map(Result::ok)
-            .filter(|e| e.file_type().is_file())
-            .filter_map(|e| {
-                let path = e.into_path();
-                let ext = path.extension()?.to_str()?.to_lowercase();
-                if !AUDIO.contains(&ext.as_str()) { return None; }
-                // always use / in saved names, so one card works on both Mac and Windows
-                let key = path.strip_prefix(&root).ok()?.to_string_lossy().replace('\\', "/");
-                let name = nfc(&path.file_stem()?.to_string_lossy());
-                let folder = path.parent()?.file_name()
-                    .map_or("Card".into(), |f| nfc(&f.to_string_lossy()));
-                let Tags { album, artist, order, name: title, missing } = tags(&path, &folder);
-                // the title tag names the song; a file without one goes by its file name
-                let name = title.unwrap_or(name);
-                let art = art_of(&path);
-                Some(Song { path, key, name, folder, orig: album.clone(), album, artist, artists: vec![], order, missing, art })
-            })
-            .collect();
-        self.split_artists();
-        self.liked = card_text(&root, "liked.txt")
-            .unwrap_or_default().lines().map(String::from).collect();
-        self.positions = card_text(&root, "order.txt").unwrap_or_default().lines()
-            .filter_map(|l| l.split_once('\t'))
-            .filter_map(|(n, key)| Some((key.to_string(), n.parse().ok()?)))
-            .collect();
-        let today = chrono::Local::now();
-        self.year = today.year();
-        self.stats = load_stats(&root, self.year);
-        self.past_years = (2026..self.year).filter(|y| card_has(&root, &format!("wrapped-{y}.txt"))).collect();
+        // nothing of the card in front stays on screen while the next one is read, so a key pressed
+        // or a save made in that moment cannot reach the card being opened with the old one's songs
+        self.songs.clear();
+        self.liked.clear();
+        self.positions.clear();
+        self.stats.clear();
+        self.wrapped.clear();
         self.past_plays.clear();
-        for &year in &self.past_years {
-            for (key, stat) in load_stats(&root, year) { *self.past_plays.entry(key).or_default() += stat.plays; }
-        }
-        self.recent = card_text(&root, "recent.txt").unwrap_or_default().lines().map(String::from).collect();
-        self.root = root.clone();
-        self.load_moves();
-        self.load_art_picks();
-        self.load_spotify();
+        self.past_years.clear();
+        self.recent.clear();
+        self.moves.clear();
+        self.art_picks.clear();
         self.icons.clear();
-        self.genres = card_text(&root, "genres.txt").unwrap_or_default().lines()
-            .filter_map(|l| l.split_once('\t')).map(|(genre, key)| (key.to_string(), genre.to_string())).collect();
-        self.labels = card_text(&root, "labels.txt").unwrap_or_default().lines()
-            .filter_map(|l| l.split_once('\t')).map(|(label, key)| (key.to_string(), label.to_string())).collect();
+        self.genres.clear();
+        self.labels.clear();
         self.playlists.clear();
-        for line in card_text(&root, "playlists.txt").unwrap_or_default().lines() {
-            if let Some((name, key)) = line.split_once('\t') {
-                let list = self.playlists.entry(name.into()).or_default();
-                if !key.is_empty() { list.push(key.into()); }
-            }
-        }
-        self.playlist_order = card_text(&root, "playlist-order.txt").unwrap_or_default().lines().map(String::from).collect();
-        self.videos = card_text(&root, "videos.txt").unwrap_or_default().lines()
-            .filter_map(|l| l.split_once('\t')).map(|(key, name)| (key.to_string(), name.to_string())).collect();
-        self.clips = self.find_clips();
-        self.cues = cues_from(&card_text(&root, "cues.txt").unwrap_or_default());
-        self.loops = loops_from(&card_text(&root, "loops.txt").unwrap_or_default());
-        self.status = format!("{} songs found", self.songs.len());
-        if let Some((key, at, speed)) = last_from(&card_text(&root, "last.txt").unwrap_or_default()) {
-            self.speed = speed;
-            if let Some(i) = self.songs.iter().position(|s| s.key == key) {
-                let total = lofty::read_from_path(&self.songs[i].path).map_or(0.0, |f| f.properties().duration().as_secs_f32());
-                self.now = Some(i);
-                self.length = total;
-                self.seek_len = total;
-                self.resume = resume_at(at, total);
-                self.status = self.songs[i].name.clone();
-            }
-        }
+        self.playlist_order.clear();
+        self.videos.clear();
+        self.clips.clear();
+        self.cues.clear();
+        self.loops.clear();
+        self.playlist_icons.clear();
+        self.spotify_links.clear();
+        self.linked = None;
         self.untagged = None;
-        let untagged = self.songs.iter().filter(|s| s.missing != 0).count();
-        if untagged > 0 { self.untagged = Some(untagged); }
-        // in January, open straight to last year's Wrapped
-        self.view = if today.month() == 1 && self.past_years.contains(&(self.year - 1)) {
-            View::Wrapped(self.year - 1)
-        } else if matches!(self.view, View::Videos | View::Missing) && !self.songs.is_empty() {
-            // a page about this card's videos or tags needs the card, so it stays put
-            self.view.clone()
-        } else {
-            View::All
-        };
-        if let Some(i) = self.now {
-            self.queue = self.visible();
-            if !self.queue.contains(&i) { self.queue = (0..self.songs.len()).collect(); }
-        }
-        self.root = root;
+        self.pending_status = None;
+        self.loading = Some(root.clone());
+        self.load_gen = self.load_gen.wrapping_add(1);
+        let (generation, tx) = (self.load_gen, self.load_tx.clone());
+        std::thread::spawn(move || {
+            let data = load_card(&root);
+            let _ = tx.send((generation, root, data));
+        });
+        self.watch_last = Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now);
     }
 
     fn play(&mut self, i: usize) -> bool {
@@ -1798,37 +2076,8 @@ impl App {
         counts
     }
 
-    // songs you picked another picture for, kept in covers.txt as: song file, the file it borrows from
-    fn load_art_picks(&mut self) {
-        self.art_picks = card_text(&self.root, "covers.txt").unwrap_or_default().lines()
-            .filter_map(|l| l.split_once('\t'))
-            .map(|(key, source)| (key.to_string(), source.to_string())).collect();
-        self.apply_art_picks();
-    }
-
-    // the song a pick ends at: a pick can point at a song that borrows its picture too, so it is
-    // followed to the file that has the picture. None for a pick that goes in a circle or nowhere
-    fn pick_end(&self, key: &str) -> Option<usize> {
-        let mut key = key.to_string();
-        let mut seen: HashSet<String> = HashSet::new();
-        while let Some(source) = self.art_picks.get(&key) {
-            if !seen.insert(key.clone()) { return None; }
-            let j = self.songs.iter().position(|s| &s.key == source)?;
-            key = self.songs[j].key.clone();
-            if !self.art_picks.contains_key(&key) { return Some(j); }
-        }
-        None
-    }
-
     fn apply_art_picks(&mut self) {
-        for i in 0..self.songs.len() {
-            if !self.art_picks.contains_key(&self.songs[i].key) { continue; }
-            let art = match self.pick_end(&self.songs[i].key) {
-                Some(j) if j != i => self.songs[j].art,
-                _ => art_of(&self.songs[i].path),
-            };
-            self.songs[i].art = art;
-        }
+        apply_art_picks_in(&mut self.songs, &self.art_picks);
     }
 
     fn save_art_picks(&mut self) {
@@ -1998,18 +2247,6 @@ impl App {
         }
     }
 
-    fn load_spotify(&mut self) {
-        self.playlist_icons.clear();
-        self.spotify_links.clear();
-        self.linked = None;
-        for line in card_text(&self.root, "playlist-icons.txt").unwrap_or_default().lines() {
-            let f: Vec<&str> = line.split('\t').collect();
-            if f.len() < 2 { continue; }
-            if !f[1].is_empty() { self.playlist_icons.insert(f[0].to_string(), f[1].to_string()); }
-            if let Some(link) = f.get(2).filter(|l| !l.is_empty()) { self.spotify_links.insert(f[0].to_string(), link.to_string()); }
-        }
-    }
-
     // where a playlist's own icon is kept on the card
     fn icon_dir(&self) -> PathBuf { self.root.join("playlist covers") }
 
@@ -2051,16 +2288,23 @@ impl App {
         let done: Vec<SpotifyDone> = self.spotify_rx.try_iter().collect();
         for item in done {
             match item {
-                SpotifyDone::Linked(old_name, root, result, token) => {
+                SpotifyDone::Linked(old_name, root, result, token, icon) => {
                     // the token belongs to this Mac, not the card, so a fresh one is kept either way
                     if let Some((access, refresh)) = token {
                         self.token = Some(access);
                         if !refresh.is_empty() { save_token(&refresh); }
                     }
-                    if root != self.root { continue; }
+                    if root != self.root {
+                        // the cover was saved onto the card it was asked for, which is no longer open
+                        if let Some(file) = &icon { let _ = fs::remove_file(root.join("playlist covers").join(file)); }
+                        continue;
+                    }
                     match result {
                     Ok(list) => {
-                        if !self.playlists.contains_key(&old_name) { continue; }
+                        if !self.playlists.contains_key(&old_name) {
+                            if let Some(file) = &icon { let _ = fs::remove_file(self.icon_dir().join(file)); }
+                            continue;
+                        }
                         let mut name = old_name.clone();
                         // Spotify's name ends up in a tab-separated file, so it can't carry tabs or line breaks
                         let spotify_name = list.name.replace(['\t', '\n', '\r'], " ").trim().to_string();
@@ -2082,12 +2326,19 @@ impl App {
                             self.save_playlist_order();
                         }
                         // Spotify's own cover becomes the playlist's icon, kept on the card.
-                        // It is never cropped or covered up, as Spotify's terms ask. A picture you
-                        // chose yourself is left alone; only a Spotify one is refreshed
+                        // A picture you chose yourself is left alone; only a Spotify one is refreshed
                         let own_icon = self.playlist_icons.get(&name).is_some_and(|f| !f.contains(".spotify."));
-                        if !list.cover.is_empty() && !name.is_empty() && !own_icon {
-                            if let Some(file) = self.save_icon(&name, &list.cover, "spotify.jpg") {
-                                self.playlist_icons.insert(name.clone(), file);
+                        if let Some(file) = icon {
+                            if !name.is_empty() && !own_icon {
+                                let previous = self.playlist_icons.insert(name.clone(), file.clone());
+                                // a Spotify cover from an earlier link under another name leaves no spare
+                                if let Some(old) = previous.filter(|old| *old != file && old.contains(".spotify.")) {
+                                    self.icons.remove(&old);
+                                    let _ = fs::remove_file(self.icon_dir().join(old));
+                                }
+                                self.icons.remove(&file);
+                            } else {
+                                let _ = fs::remove_file(self.icon_dir().join(&file));
                             }
                         }
                         let on_card = self.match_count(&list);
@@ -2125,15 +2376,6 @@ impl App {
     }
 
     // downloads a picture from Spotify onto the card under the playlist's name; returns the file
-    fn save_icon(&mut self, name: &str, url: &str, ext: &str) -> Option<String> {
-        let dir = self.icon_dir();
-        let file = format!("{}.{ext}", icon_stem(name));
-        fs::create_dir_all(&dir).ok()?;
-        spotify::download_cover(url, &dir.join(&file)).ok()?;
-        self.icons.remove(&file);
-        Some(file)
-    }
-
     fn match_count(&self, list: &spotify::Playlist) -> usize {
         self.match_playlist(String::new(), list).have.len()
     }
@@ -2204,7 +2446,17 @@ impl App {
             }
             // no sign-in, or Spotify said no: the public page, which shows at most 50 tracks
             let result = result.or_else(|_| spotify::public_playlist(&id));
-            let _ = tx.send(SpotifyDone::Linked(label, root, result, token.map(|t| (t, fresh_refresh))));
+            // Spotify's own cover becomes the playlist's icon, kept on the card. It is fetched
+            // here so the window never waits on Spotify; it is never cropped, as Spotify's terms ask
+            let icon = match &result {
+                Ok(list) if !list.cover.is_empty() && !label.is_empty() => {
+                    let dir = root.join("playlist covers");
+                    let file = format!("{}.spotify.jpg", icon_stem(&label));
+                    fs::create_dir_all(&dir).ok().and_then(|_| spotify::download_cover(&list.cover, &dir.join(&file)).ok()).map(|_| file)
+                }
+                _ => None,
+            };
+            let _ = tx.send(SpotifyDone::Linked(label, root, result, token.map(|t| (t, fresh_refresh)), icon));
         });
     }
 
@@ -2245,7 +2497,9 @@ impl App {
             self.save_stats();
             for (key, stat) in &self.stats { *self.past_plays.entry(key.clone()).or_default() += stat.plays; }
             if !self.past_years.contains(&self.year) { self.past_years.push(self.year); }
+            let finished = self.year;
             self.year = year;
+            self.wrapped.insert(finished, std::mem::take(&mut self.stats));
             self.stats = load_stats(&self.root, year);
         }
         let (Some(i), Some(sink)) = (self.now, &self.sink) else { return };
@@ -2405,28 +2659,12 @@ impl App {
 
     // albums are saved without the card's own path, so labels survive a rename
     fn album_key(&self, id: &AlbumId) -> String {
-        let group = Path::new(&id.1).strip_prefix(&self.root).map_or(id.1.clone(), |p| p.to_string_lossy().replace('\\', "/"));
-        format!("album\t{}\t{group}", id.0)
+        album_key_in(&self.root, id)
     }
 
     // true when no rating filter is chosen, or this song/album has the chosen rating
     fn label_ok(&self, key: &str) -> bool {
         self.filter.is_empty() || self.labels.get(key) == Some(&self.filter)
-    }
-
-    // songs you moved to another album, kept in albums.txt as: file, album name, album group
-    fn load_moves(&mut self) {
-        self.moves = card_text(&self.root, "albums.txt").unwrap_or_default().lines().filter_map(|l| {
-            let f: Vec<&str> = l.split('\t').collect();
-            (f.len() == 3).then(|| (f[0].to_string(), (f[1].to_string(), f[2].to_string())))
-        }).collect();
-        let existing: HashMap<String, AlbumId> = self.songs.iter().map(|s| (self.album_key(&s.orig), s.orig.clone())).collect();
-        for i in 0..self.songs.len() {
-            if let Some((title, group)) = self.moves.get(&self.songs[i].key) {
-                let key = format!("album\t{title}\t{group}");
-                self.songs[i].album = existing.get(&key).cloned().unwrap_or((title.clone(), group.clone()));
-            }
-        }
     }
 
     // None sends the song back to the album it came from
@@ -2817,10 +3055,7 @@ impl App {
     // "Tyler, The Creator, YG" is really two artists. A name that is a whole artist
     // on some other song ("Tyler, The Creator") stays together; the rest is split on commas
     fn split_artists(&mut self) {
-        let known = self.known_artists();
-        for song in &mut self.songs {
-            song.artists = artists_of(&song.artist, &known);
-        }
+        split_artists_in(&mut self.songs);
     }
 
     // every artist name the card already knows, so "Tyler, The Creator" is not cut in two
@@ -3229,59 +3464,7 @@ impl App {
     // every video on the card: the ones imported into its "videos" folder, plus any video
     // in a folder named Videos or Music Videos, so a card filled by hand works too
     fn find_clips(&self) -> Vec<Clip> {
-        let mut dirs = vec![self.root.clone(), self.root.join("videos")];
-        for e in fs::read_dir(&self.root).into_iter().flatten().filter_map(Result::ok) {
-            let name = e.file_name().to_string_lossy().to_lowercase();
-            if ["videos", "music videos", "music video", "clips"].contains(&name.as_str()) { dirs.push(e.path()); }
-        }
-        // a card is usually case-insensitive, so "videos" and "Videos" are one folder
-        let mut seen: Vec<PathBuf> = Vec::new();
-        dirs.retain(|dir| match fs::canonicalize(dir) {
-            Ok(real) => !seen.contains(&real) && { seen.push(real); true },
-            Err(_) => false,
-        });
-        let mut found: Vec<(String, String)> = Vec::new();
-        for dir in dirs {
-            for e in fs::read_dir(&dir).into_iter().flatten().filter_map(Result::ok) {
-                let path = e.path();
-                // macOS leaves a hidden "._" twin of every file on a card
-                let Some(file) = path.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')) else { continue };
-                let Some(ext) = path.extension().and_then(|x| x.to_str()).map(str::to_lowercase) else { continue };
-                if !VIDEO.contains(&ext.as_str()) || !path.is_file() { continue; }
-                // the same video copied into two folders is one entry; the first folder wins
-                if !found.iter().any(|(_, name)| *name == file) {
-                    let path = path.strip_prefix(&self.root).map_or(file.clone(), |p| p.to_string_lossy().into_owned());
-                    found.push((path, file));
-                }
-            }
-        }
-        let mut clips: Vec<Clip> = found.into_iter().map(|(path, file)| Clip { path, key: None, name: file.clone(), artist: String::new(), file }).collect();
-        for clip in &mut clips {
-            clip.key = self.videos.iter().find(|(_, name)| **name == clip.file).map(|(key, _)| key.clone());
-            // a video nobody imported is matched to a song by its file's name: the song's own,
-            // or "artist - song", with "(Official Video)" and the like after it
-            if clip.key.is_none() {
-                let stem = clip.file_stem().to_lowercase();
-                clip.key = (0..self.songs.len()).find(|&i| {
-                    let song = &self.songs[i];
-                    let name = song.name.to_lowercase();
-                    if name.is_empty() { return false; }
-                    if stem == name { return true; }
-                    // "Song (Official Video)" and "Artist - Song - OFWGKTA (720p)"
-                    let after = |text: &str| stem.strip_prefix(text).and_then(|rest| rest.chars().next());
-                    if after(&name).is_some_and(|c| c == '(' || c == '[') { return true; }
-                    if song.artist.is_empty() { return false; }
-                    let whole = format!("{} - {name}", song.artist.to_lowercase());
-                    stem == whole || after(&whole).is_some_and(|c| c.is_whitespace() || c == '(' || c == '[' || c == '-')
-                }).map(|i| self.songs[i].key.clone());
-            }
-            if let Some(song) = clip.key.as_ref().and_then(|k| self.songs.iter().find(|s| &s.key == k)) {
-                clip.name = song.name.clone();
-                clip.artist = song.artist.clone();
-            }
-        }
-        clips.sort_by_key(|c| (c.name.to_lowercase(), c.file.clone()));
-        clips
+        find_clips_in(&self.root, &self.videos, &self.songs)
     }
 
     // writes a name, artist or album into the song's file, so the card keeps it; None leaves that tag alone
@@ -3527,7 +3710,6 @@ impl App {
 
     // the videos section: every music video on the card, playable in the video window
     fn videos_page(&mut self, ui: &mut egui::Ui) {
-        self.clips = self.find_clips();
         let mut add = false;
         ui.horizontal(|ui| {
             ui.heading(format!("{} music video{}", self.clips.len(), if self.clips.len() == 1 { "" } else { "s" }));
@@ -4049,6 +4231,7 @@ impl eframe::App for App {
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { self.save_last(); self.own_flush(); }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.finish_load();
         self.dj_loop();
         if self.sink.as_ref().is_some_and(|s| s.empty()) {
             // a number-key jump that made the song end at once ran past the real end of the file
@@ -4669,7 +4852,7 @@ impl eframe::App for App {
                 for path in &cards {
                     let name = path.file_name().map(|n| nfc(&n.to_string_lossy())).filter(|n| !n.is_empty()).unwrap_or_else(|| path.to_string_lossy().into_owned());
                     let open_now = path == &self.root;
-                    let here = fs::read_dir(path).is_ok();
+                    let here = self.cards_here.get(path).copied().unwrap_or(true);
                     let label = if here { name.clone() } else { format!("{name}  (not connected)") };
                     let row = ui::nav(ui, Icon::Card, &label, open_now);
                     let tip = if open_now { "Open now. Right-click to remove it from the list".to_string() } else { format!("Open {name}\n{}", path.display()) };
@@ -4847,7 +5030,7 @@ impl App {
         };
         match action {
             A::OpenCard => self.pick_card(),
-            A::Refresh => self.refresh(),
+            A::Refresh => { self.refresh(); }
             A::Appearance => self.show_colours = true,
             A::NewPlaylist => ctx.memory_mut(|m| m.request_focus(egui::Id::new("new_playlist"))),
             A::PlayPause => self.play_pause(),
@@ -5474,6 +5657,16 @@ impl App {
 
     fn main_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         {
+            if let Some(root) = &self.loading {
+                let name = nfc(&root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+                ui.vertical_centered(|ui| {
+                    ui.add_space(60.0);
+                    ui.spinner();
+                    ui.heading(format!("Reading “{name}”..."));
+                    ui.label("A big card can take a few seconds. Cardify stays usable meanwhile.");
+                });
+                return;
+            }
             if self.missing {
                 let name = nfc(&self.root.file_name().unwrap_or_default().to_string_lossy());
                 ui.vertical_centered(|ui| {
@@ -5485,7 +5678,8 @@ impl App {
                 return;
             }
             if let View::Wrapped(year) = self.view {
-                let stats = load_stats(&self.root, year);
+                let empty = HashMap::new();
+                let stats = if year == self.year { &self.stats } else { self.wrapped.get(&year).unwrap_or(&empty) };
                 egui::ScrollArea::vertical().id_source("wrapped").auto_shrink(false).show(ui, |ui| {
                     ui.heading(format!("Your {year} Wrapped"));
                     let minutes = stats.values().map(|s| s.seconds).sum::<f32>() / 60.0;
@@ -6298,14 +6492,14 @@ mod tests {
         app.spotify_tx = tx.clone();
         app.spotify_rx = rx;
         let list = || spotify::Playlist { name: "Gym".into(), cover: String::new(), tracks: vec![], total: 0 };
-        tx.send(SpotifyDone::Linked("Gym".into(), PathBuf::from("/nowhere/cardify-test-b"), Ok(list()), Some(("access".into(), String::new())))).unwrap();
+        tx.send(SpotifyDone::Linked("Gym".into(), PathBuf::from("/nowhere/cardify-test-b"), Ok(list()), Some(("access".into(), String::new())), None)).unwrap();
         app.spotify_done();
         assert!(app.linked.is_none());
         assert!(!app.spotify_links.contains_key("Gym"));
         // the fresh access token is this Mac's, not the card's, so it is kept either way
         assert_eq!(app.token.as_deref(), Some("access"));
         // the same card, but the playlist was deleted while Spotify was being asked: it is not brought back
-        tx.send(SpotifyDone::Linked("Gym".into(), app.root.clone(), Ok(list()), None)).unwrap();
+        tx.send(SpotifyDone::Linked("Gym".into(), app.root.clone(), Ok(list()), None, None)).unwrap();
         app.playlists.remove("Gym");
         app.spotify_done();
         assert!(!app.playlists.contains_key("Gym"));
@@ -6317,5 +6511,38 @@ mod tests {
         vtx.send((PathBuf::from("/nowhere/cardify-test-b"), "Song.mp3".into(), "Song.mp4".into(), Ok(()))).unwrap();
         app.finish_videos();
         assert!(app.videos.is_empty());
+    }
+
+    #[test]
+    fn a_card_is_read_in_one_go_for_the_background_loader() {
+        // the card used to be read bit by bit on the window's own thread; it is now read whole on a
+        // thread of its own, and the reader must find everything the window used to read for itself
+        let dir = std::env::temp_dir().join(format!("cardify-load-card-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("Album")).unwrap();
+        fs::write(dir.join("Album/01 One.mp3"), []).unwrap();
+        fs::write(dir.join("Album/02 Two.mp3"), []).unwrap();
+        let store: String = [
+            ("liked.txt", "Album/02 Two.mp3\n"),
+            ("playlists.txt", "Gym\tAlbum/01 One.mp3\n"),
+            ("playlist-order.txt", "Gym\n"),
+            ("last.txt", "Album/02 Two.mp3\t83.46\t1.250\n"),
+        ].iter().map(|(name, text)| format!("## cardify: {name}\n{text}")).collect();
+        fs::write(dir.join("cardify.txt"), store).unwrap();
+        let data = load_card(&dir);
+        assert_eq!(data.songs.len(), 2);
+        let one = &data.songs[0];
+        assert_eq!(one.key, "Album/01 One.mp3");
+        assert_eq!(one.name, "01 One");
+        assert_eq!(one.folder, "Album");
+        assert_eq!(one.album.0, "Album");
+        assert_eq!(one.orig, one.album);
+        assert_eq!(one.art, art_of(&one.path));
+        assert!(data.liked.contains("Album/02 Two.mp3"));
+        assert_eq!(data.playlists.get("Gym").map(Vec::as_slice), Some(["Album/01 One.mp3".to_string()].as_slice()));
+        assert_eq!(data.playlist_order, vec!["Gym".to_string()]);
+        assert!(data.cues.is_empty() && data.loops.is_empty() && data.clips.is_empty());
+        assert_eq!(data.last, Some(("Album/02 Two.mp3".into(), 83.46, 1.25, 0.0)));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

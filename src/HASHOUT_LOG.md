@@ -1035,3 +1035,51 @@ page cannot set the media volume), and the audio, picking and `cardify.txt` code
 since it uses no Safari-only API. The native Android APK is still the full player; the web
 version is the same page for phones without it. `icon-192.png` and `icon-512.png` are in the
 service worker's shell list so the home screen icon is there offline.
+
+## src/main.rs · the card is read off the window's thread (macOS "not responding")
+
+### open, load_card, CardData, finish_load, apply_card, watch_card, Probe, check_card; refresh and Restore; wrapped; link_spotify, SpotifyDone::Linked; main_page
+- refers-to: src/main.rs :: load_card, CardData, Probe, Restore, finish_load, apply_card, watch_card, check_card, refresh, open, wrapped, link_spotify, spotify_done
+- kind: rationale
+- logged: v0.2.17 · 2 January 2027
+
+macOS reported Cardify as "Not responding" with the spinning wait cursor. Nothing was looping
+forever: the window's own thread was doing filesystem work on the card. Opening a card walked
+every file, read every song's tags and hashed every cover there, and once open, `check_card` ran
+`fs::read_dir` on the card on every frame, the sidebar asked whether each listed card was
+connected on every frame, and the watcher's own check was started from that thread. The Wrapped
+page, which is the page January opens on, read `wrapped-<year>.txt` off the card on every frame.
+A slow, sleeping or half-mounted card stalls those calls for seconds, and macOS calls an app that
+stops answering events for long "Not responding".
+
+Everything that touches the card now happens on threads of its own. `watch_card`'s thread probes
+the open card, the card's signature for new or removed songs, and every listed card's
+connectivity, and sends a `Probe` back; `check_card` and the sidebar read what the last probe
+saw instead of asking the disk. `open` only clears the app and starts `load_card` on a thread,
+which reads the whole card into a `CardData` (the code that used to live in `open`, `load_moves`,
+`load_art_picks`, `load_spotify` and `card_has`), and `finish_load` puts it in at the top of
+`update`. `apply_card` is the old tail of `open`. While a card is read the page shows a spinner
+and "Reading"; the card's lists are cleared at the start of `open`, so a key pressed in that
+moment cannot act on the previous card's songs with the new card's root.
+
+`refresh` used to read the card again keeping the sink playing; now it takes the sink out, packs
+into a `Restore` everything the window wants back (the playing song, the queue, the heard
+seconds, the DJ marks and the page), and reopens the same card; `apply_card` puts those back by
+song key, so a reload looks like the old synchronous one. `open` bumps a load generation, and a
+result whose generation is not current is dropped, as with the probe generation before it, so a
+slow load finishing after another card was opened cannot overwrite it. `/Volumes` cards that
+reappear as "NAME 1" are still looked for, now in the probe thread.
+
+The past years' Wrapped stats are read once into `CardData::wrapped` and kept in `App::wrapped`
+(a HashMap by year); `track_listening` moves the finished year's stats in when the year turns.
+
+The Spotify cover used to be downloaded in `spotify_done` with `save_icon`, on the window's
+thread. The thread that fetches the playlist now downloads the cover too, onto the card it was
+asked for, and sends the file name as a fifth field of `SpotifyDone::Linked`. `spotify_done`
+deletes it when that card is no longer open or the playlist is gone, leaves a picture the user
+picked alone, deletes a Spotify cover from an earlier link under another name, and clears the
+`icons` cache entry so the new bytes are decoded.
+
+`A::Refresh`, Cmd+R and the Card changed button call `refresh`, which does nothing while a load
+is already running; `take_drops` remembers its message in `pending_status` so "Refreshed: ..."
+cannot replace it.

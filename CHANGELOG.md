@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.17
+
+### Fixed
+- On macOS, Cardify no longer goes "not responding" (the spinning beachball and the spinning wait cursor) while opening a card or while sitting open. Reading a card, checking whether the card or another listed card is connected, watching for songs added or removed, and the Wrapped and Most played counts on the Wrapped page all touched the card from the window's own thread, so a slow or sleeping card froze the window. They now run on threads of their own, and the page says "Reading" with a spinner while a big card is read. The Spotify cover a linked playlist brings is downloaded off the window's thread too, and a cover fetched for a card that is no longer open is cleaned up rather than left behind.
+
 ## 0.2.16
 
 ### Improved

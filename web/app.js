@@ -3,7 +3,7 @@
 // cardify.txt and the player's settings). The UI is laid out for a phone held in one hand.
 'use strict';
 
-const VERSION = '0.2.16';
+const VERSION = '0.2.17';
 const AUDIO_EXT = ['mp3', 'm4a', 'wav', 'flac', 'ogg'];
 const IMG_EXT = ['jpg', 'jpeg', 'png', 'webp', 'gif'];
 const LS = {

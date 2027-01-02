@@ -1,6 +1,10 @@
 Cardify plays the music on a music card (the kind with a microSD card in it), or any music folder.
 
-**What's new in 0.2.16**
+**What's new in 0.2.17**
+
+- **No more "not responding" on macOS.** Opening a card, and anything that checked on the card while Cardify was open, read it from the window's own thread; a slow card, one with thousands of songs, or one going to sleep could freeze the window until macOS called it "Not responding". Reading the card, checking for it and watching for new songs now happen in the background, with a **Reading** page while a big card loads, the Wrapped counts are kept instead of reread every frame, and the Spotify cover for a linked playlist is downloaded off the window's thread. Windows, Linux and Android get the same smoother loading.
+
+**What was in 0.2.16**
 
 - **The web version also installs on Android.** Open https://cheezious.github.io/Cardify/ in Chrome, tap the menu and choose **Add to home screen** or **Install app** (when Chrome offers it, the gear menu also has **Install Cardify on this device**), then open Cardify from the home screen and pick your card as on the iPhone. The home screen icon now comes in every size Android asks for. The Android APK below still has the full player with videos, Spotify and the visualizers; the web version is for a phone where you would rather not install anything.
 
@@ -89,13 +93,13 @@ Cardify plays the music on a music card (the kind with a microSD card in it), or
 
 | Your computer | File |
 | --- | --- |
-| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.16-macos-arm64.dmg` |
-| Windows PC | `Cardify_0.2.16_x64-setup.exe` (or the `.msi`) |
-| Windows PC, nothing installed | `Cardify-0.2.16-windows-x64-portable.zip` |
-| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.16_amd64.deb` |
-| Linux PC (most others) | `cardify_0.2.16_x86_64.AppImage` |
-| Linux PC, nothing installed | `Cardify-0.2.16-linux-x64.tar.gz` |
-| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.16-android.apk` (or the web version in Chrome) |
+| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.17-macos-arm64.dmg` |
+| Windows PC | `Cardify_0.2.17_x64-setup.exe` (or the `.msi`) |
+| Windows PC, nothing installed | `Cardify-0.2.17-windows-x64-portable.zip` |
+| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.17_amd64.deb` |
+| Linux PC (most others) | `cardify_0.2.17_x86_64.AppImage` |
+| Linux PC, nothing installed | `Cardify-0.2.17-linux-x64.tar.gz` |
+| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.17-android.apk` (or the web version in Chrome) |
 | iPhone or iPad | https://cheezious.github.io/Cardify/ (web version, nothing to install) |
 
 **The first time on a Mac.** Cardify is signed ad hoc, not by Apple, so macOS may say it "can't be opened" or "is damaged". After dragging it to Applications, paste this into Terminal once:
