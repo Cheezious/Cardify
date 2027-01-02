@@ -1107,3 +1107,22 @@ The first frame is drawn while the window is still hidden (eframe shows it only 
 `post_rendering`), so a hang on the first frame looks like an app that never opens rather than
 one that freezes after showing. 0.2.17 moved the card reading off the window's thread, which is
 kept, but the deadlock was what made the app say "not responding".
+
+## src/main.rs · the speed popup kept scrolling back to the selected speed
+
+### the player bar's speed ComboBox: `shown` remembered instead of egui's popup state
+- refers-to: src/main.rs :: App::update (player bar, speed)
+- kind: rationale
+- logged: v0.2.19 · 2 January 2027
+
+The 0.2.14 speed popup asked egui whether its popup was open, with the id
+`ui.make_persistent_id("speed").with("popup")`, to tell the first frame it was open from the
+frames after, and on that first frame scrolled the row of the current speed into view. That id
+was never the popup's: `ComboBox::from_id_source("speed")` turns the source into `Id::new("speed")`
+before calling `make_persistent_id`, and hashing an `Id` is not hashing the string it was made
+from, so the two ids differ. `is_popup_open` was false on every frame, the first-frame flag was
+true on every frame, and the list snapped back to the selected speed whenever it was scrolled,
+which is what was reported. Now the popup closure itself says whether the list was drawn this
+frame (`shown`), stored under the same temp key, so the scroll to the current speed happens only
+on the first frame the popup is open and stops as soon as it is closed; the egui popup id is not
+depended on at all.

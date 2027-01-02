@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.19
+
+### Fixed
+- Scrolling the speed popup no longer jumps back to the speed that is selected on every frame. The list now scrolls to the current speed only on the first frame it opens and then leaves your scrolling alone.
+
 ## 0.2.18
 
 ### Fixed
