@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.15
+
+### New
+- Cardify for the web, made for iPhone and iPad: https://cheezious.github.io/Cardify/ . Open it in Safari, add it to the home screen, and pick your card folder (or your music files). Its songs, covers and the card's cardify.txt are copied into the app's storage on the device, so they are only picked once. It plays the songs, albums, playlists, likes and recently played from the card, with search, shuffle, repeat and the speed slider and popup, remembers the last song and where it was, and the gear's Save cardify.txt writes your likes and playlists back in the card's own file. The web version is a small player of its own in `web/` (HTML and JavaScript, nothing to build), published by `.github/workflows/web.yml`; the release also carries `Cardify-web-0.2.15.zip` to host it yourself. Music videos, Spotify, the visualizers and DJ mode stay on the desktop and Android apps.
+
 ## 0.2.14
 
 ### Improved

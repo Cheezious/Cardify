@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cardify</title>
+<meta name="description" content="Cardify for the web: play the music on your card in Safari, on iPhone and iPad.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Cardify">
+<meta name="theme-color" content="#09090c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-256.png">
+<link rel="icon" type="image/png" href="icon-256.png">
+<link rel="stylesheet" href="style.css?v=0.2.15">
+</head>
+<body>
+
+<audio id="audio" preload="metadata"></audio>
+
+<div id="welcome" hidden>
+  <img src="icon-256.png" alt="" class="welcomeMark">
+  <h1>Cardify</h1>
+  <p class="lead">Play the music on your card, right in the browser.</p>
+  <div class="welcomeBox">
+    <p><b>Open your card.</b> Its songs are copied into this app's storage on this device, so you only pick them once.</p>
+    <button id="pickFolder" class="pill primary">Open card folder...</button>
+    <button id="pickFiles" class="pill">Open music files...</button>
+    <p class="small">On iPhone and iPad: tap Share in Safari, choose <b>Add to Home Screen</b>, then open Cardify from your home screen and pick your card there. The songs stay in the app on this device and are never uploaded. Music videos, Spotify and the visualizers are desktop only.</p>
+  </div>
+</div>
+
+<div id="app" hidden>
+  <header id="top">
+    <div id="brand"><img src="icon-256.png" alt=""><span>Cardify</span></div>
+    <button id="dataBtn" class="ico" aria-label="Your card" title="Your card"></button>
+  </header>
+  <div id="searchRow">
+    <input id="search" type="search" placeholder="Search songs, artists or albums" autocomplete="off" spellcheck="false">
+  </div>
+  <nav id="tabs">
+    <button data-tab="songs" class="on">Songs</button>
+    <button data-tab="albums">Albums</button>
+    <button data-tab="playlists">Playlists</button>
+    <button data-tab="liked">Liked</button>
+    <button data-tab="recent">Recent</button>
+  </nav>
+  <main id="main"></main>
+  <footer id="player" hidden>
+    <div id="pinfo">
+      <span id="pcoverBox"><img id="pcover" alt=""><span id="ptile" hidden></span></span>
+      <div id="ptext"><button id="ptitle"></button><button id="partist"></button></div>
+      <button id="plike" class="ico" aria-label="Like"></button>
+    </div>
+    <div id="pbar">
+      <span id="ptime" class="time">0:00</span>
+      <input id="pseek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Progress">
+      <span id="pend" class="time">0:00</span>
+    </div>
+    <div id="pcontrols">
+      <button id="pshuffle" class="ico" aria-label="Shuffle"></button>
+      <button id="pprev" class="ico" aria-label="Previous"></button>
+      <button id="pplay" class="play" aria-label="Play"></button>
+      <button id="pnext" class="ico" aria-label="Next"></button>
+      <button id="prepeat" class="ico" aria-label="Repeat"></button>
+      <button id="pspeed" class="speed" aria-label="Playback speed">1x</button>
+    </div>
+  </footer>
+</div>
+
+<div id="sheet" hidden><div id="sheetCard"></div></div>
+<div id="toast" hidden></div>
+
+<input id="folderInput" type="file" webkitdirectory multiple hidden>
+<input id="filesInput" type="file" multiple hidden>
+
+<script src="tags.js?v=0.2.15"></script>
+<script src="card.js?v=0.2.15"></script>
+<script src="app.js?v=0.2.15"></script>
+</body>
+</html>

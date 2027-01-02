@@ -1,0 +1,14 @@
+{
+  "name": "Cardify",
+  "short_name": "Cardify",
+  "description": "Play the music on your card, right in the browser.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#09090c",
+  "theme_color": "#09090c",
+  "icons": [
+    { "src": "icon-256.png", "sizes": "256x256", "type": "image/png", "purpose": "any" }
+  ]
+}

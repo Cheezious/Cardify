@@ -974,3 +974,43 @@ start of nearly every song, though they are only drawn on the Made For You page;
 every song against the recent list and every genre and label, on a big card a pause at each track
 change. It now runs at the top of `suggestions_page`, and the Shuffle button still calls it on the
 click.
+
+## web/ · Cardify in the browser for iPhone and iPad
+
+### index.html, style.css, app.js, tags.js, card.js, sw.js, manifest.webmanifest; .github/workflows/web.yml, release.yml (Pack the web version)
+- refers-to: web/ :: TAGS.read, CardStore, importPicked, startTrack, saveLast, exportCard, openSpeedSheet; .github/workflows/web.yml
+- kind: rationale
+- logged: v0.2.15 · 1 January 2027
+
+The desktop app is Rust with egui and talks to the card through std::fs, rodio's audio device, rfd
+dialogs, threads and the FFmpeg program; none of those are in a phone browser, so the web version
+is a small player of its own in `web/` (plain HTML, CSS and JavaScript, no build step and no
+dependencies) rather than a wasm build of `src/`. It does the same job as the Sappharad web port
+of Sonic 3 A.I.R.: the page is opened in Safari, added to the Home Screen as a standalone app,
+and on the first run the user picks their own data, which is copied into the app's storage on the
+device so it is only picked once. That is `Open card folder...` (`input webkitdirectory`, whose
+files carry `webkitRelativePath`, so the key is the card-relative path Cardify uses) or `Open
+music files...` (multiple files, keys by file name; names are matched to the keys the card's
+cardify.txt knows when that is unambiguous). Hidden `._` files are skipped as on the desktop, and
+`cover.jpg`/`folder.jpg`/`front.*` beside songs become their cover. Songs and covers live in
+IndexedDB (a song is a File/Blob; covers are stored once per content hash, or per folder), and
+the card's `cardify.txt` text and the player's settings in localStorage. `card.js` reads and
+writes the same sections as the desktop store (`liked.txt`, `playlists.txt`,
+`playlist-order.txt`, `recent.txt`, `last.txt`, the same line formats and header), keeps every
+section it does not use byte for byte, and `Save cardify.txt` hands the rebuilt file out through
+the share sheet or a download, so it can go back onto the card. `tags.js` reads ID3v2/ID3v1, MP4
+(`moov/udta/meta/ilst`), FLAC blocks and Ogg Vorbis/Opus comments from the slices of the file the
+browser can read, including the cover; nothing is decoded until the song plays.
+
+Playback is one `<audio>` element with an object URL per song: its `currentTime` is the song's
+own seconds at any `playbackRate`, so no speed conversion is needed, and the speed (0.25x to 5x
+in 0.025 steps, the slider and the full popup list of the desktop app) is `playbackRate`; iPhone
+Safari may cap it. The queue is the visible list, shuffle and repeat follow the desktop (repeat
+repeats the one song; a one-song queue repeats by itself), the last song and place are saved on
+pause, on `pagehide` and on hiding, and restored into the player bar for the first Play. The
+Media Session API gives the lock screen and headphones the title, cover and controls. The volume
+slider is hidden on iOS, where the page cannot set the media volume. `sw.js` caches the shell so
+the home screen app opens without the network; the `?v=` query on the scripts and stylesheet is
+the cache-buster for each release. `web.yml` uploads `web/` to GitHub Pages on a push to
+`release` (Pages must be set to GitHub Actions; it was enabled once for this repository), and
+`release.yml` also zips the folder into `dist/Cardify-web-<version>.zip` for the release.

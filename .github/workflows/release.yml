@@ -93,6 +93,10 @@ jobs:
             ls dist/$want >/dev/null 2>&1 || { echo "Missing $want"; missing=1; }
           done
           exit $missing
+      - name: Pack the web version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          (cd web && zip -qr "../dist/Cardify-web-$version.zip" .)
       # the LGPL asks that the source of the shipped ffmpeg be offered beside it: the exact tarball, checked
       - name: Attach the FFmpeg source and licence
         run: |

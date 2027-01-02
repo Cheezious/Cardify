@@ -1,6 +1,10 @@
 Cardify plays the music on a music card (the kind with a microSD card in it), or any music folder.
 
-**What's new in 0.2.14**
+**What's new in 0.2.15**
+
+- **Cardify on iPhone and iPad, in the browser.** Open https://cheezious.github.io/Cardify/ in Safari, tap Share and choose **Add to Home Screen**, then open Cardify from your home screen and pick your card folder (or your music files). Like the data file in Sonic 3 A.I.R.'s web port, your songs are copied into the app's storage on the device once, so you do not pick them again. It plays the songs, albums, playlists, likes and recently played from your card, with search, shuffle, repeat and the speed slider from 0.25x to 5x (with the popup list), remembers the last song and where it was, and the gear's **Save cardify.txt** writes your likes and playlists back in the card's own file to put on the card again. Nothing is uploaded. Music videos, Spotify, the visualizers and DJ mode are not part of the web version; the packages below are unchanged. `Cardify-web-0.2.15.zip` is the same page to host yourself.
+
+**What was in 0.2.14**
 
 - **The speed popup is back.** The speed shown beside the slider is a menu again, now listing every speed the slider can set: 0.25x to 5x in 0.025 steps (1x, 1.025x, 1.05x, 1.075x, 1.1x and so on). It opens at the speed you are on, and clicking one sets it straight away; the slider still works as before.
 - **The progress bar trusts the real length.** On files whose tags and decoder disagree about how long they are, dragging near the end (or holding Forward) could end the song and jump to the next one. The bar, the 5-second skip and the DJ timeline now use the shorter length the number keys already used, and show it as the total.
@@ -81,13 +85,14 @@ Cardify plays the music on a music card (the kind with a microSD card in it), or
 
 | Your computer | File |
 | --- | --- |
-| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.14-macos-arm64.dmg` |
-| Windows PC | `Cardify_0.2.14_x64-setup.exe` (or the `.msi`) |
-| Windows PC, nothing installed | `Cardify-0.2.14-windows-x64-portable.zip` |
-| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.14_amd64.deb` |
-| Linux PC (most others) | `cardify_0.2.14_x86_64.AppImage` |
-| Linux PC, nothing installed | `Cardify-0.2.14-linux-x64.tar.gz` |
-| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.14-android.apk` |
+| Mac with Apple silicon (M1 or newer) | `Cardify-0.2.15-macos-arm64.dmg` |
+| Windows PC | `Cardify_0.2.15_x64-setup.exe` (or the `.msi`) |
+| Windows PC, nothing installed | `Cardify-0.2.15-windows-x64-portable.zip` |
+| Linux PC (Debian, Ubuntu, Mint, Pop!_OS) | `cardify_0.2.15_amd64.deb` |
+| Linux PC (most others) | `cardify_0.2.15_x86_64.AppImage` |
+| Linux PC, nothing installed | `Cardify-0.2.15-linux-x64.tar.gz` |
+| Android phone or tablet (Android 8 or newer) | `Cardify-0.2.15-android.apk` |
+| iPhone or iPad | https://cheezious.github.io/Cardify/ (web version, nothing to install) |
 
 **The first time on a Mac.** Cardify is signed ad hoc, not by Apple, so macOS may say it "can't be opened" or "is damaged". After dragging it to Applications, paste this into Terminal once:
 
@@ -100,6 +105,8 @@ Or right-click the app, choose **Open**, then **Open** again (macOS 15 and later
 **The first time on Windows.** SmartScreen may say "Windows protected your PC": choose **More info**, then **Run anyway**.
 
 **The first time on Android.** Open the APK on the phone; Android asks to allow installing from your browser or Files app, then installs it. Allow Cardify to read music and audio when it asks. If Cardify 0.2.6 or earlier is already installed, uninstall it once before installing this version; after this version, new APKs install over the old one.
+
+**On an iPhone or iPad (web version).** Open https://cheezious.github.io/Cardify/ in Safari. Tap Share, choose **Add to Home Screen**, then open Cardify from the home screen; the home screen app keeps its own storage, so set it up from there. Tap **Open card folder...** and pick your card (or **Open music files...** and pick your songs; `cardify.txt` and any `cover.jpg` in the picked folder come along). Everything is copied into the app on the device and kept there. To put your likes, playlists and last song back on the card, tap the gear, choose **Save cardify.txt**, and replace the `cardify.txt` on the card with the saved one. The speed range depends on the browser (iPhone Safari may stop at 2x); the volume buttons on the device set the volume.
 
 **FFmpeg.** Music videos are played by FFmpeg, built LGPL-2.1-or-later from the source attached here (`ffmpeg-<version>.tar.xz`), with its licence in `FFmpeg-LGPL-2.1.txt` and beside the programs in every package. `SHA256SUMS.txt` lists every file's checksum.
 
