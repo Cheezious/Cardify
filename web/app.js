@@ -3,7 +3,7 @@
 // cardify.txt and the player's settings). The UI is laid out for a phone held in one hand.
 'use strict';
 
-const VERSION = '0.2.15';
+const VERSION = '0.2.16';
 const AUDIO_EXT = ['mp3', 'm4a', 'wav', 'flac', 'ogg'];
 const IMG_EXT = ['jpg', 'jpeg', 'png', 'webp', 'gif'];
 const LS = {
@@ -76,6 +76,12 @@ const S = {
 };
 let db = null;
 let importing = false;
+let installPrompt = null;
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+});
 
 // ---- storage ----
 
@@ -754,6 +760,18 @@ function openDataSheet() {
   nodes.push(el('div', { class: 'cardInfo' },
     el('div', { text: S.root || 'Your music' }),
     el('div', { class: 'small', text: `${n} song${n === 1 ? '' : 's'} \u00b7 ${fmtBytes(bytes)} copied into this app` })));
+  if (installPrompt) {
+    nodes.push(menuBtn('download', 'Install Cardify on this device', '', () => {
+      const prompt = installPrompt;
+      installPrompt = null;
+      closeSheet();
+      try { prompt.prompt(); } catch (e) {}
+    }));
+  }
+  const standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  if (!standalone && !installPrompt) {
+    nodes.push(el('p', { class: 'small', text: 'Keep Cardify on your home screen: on Android, Chrome\'s menu has Add to home screen or Install app; on iPhone and iPad, Safari\'s Share menu has Add to Home Screen.' }));
+  }
   nodes.push(menuBtn('plus', 'Open more music...', '', () => { closeSheet(); $('folderInput').click(); }));
   nodes.push(menuBtn('download', 'Save cardify.txt', '', () => { closeSheet(); exportCard(); }));
   if (!IS_IOS) {

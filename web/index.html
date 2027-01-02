@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Cardify</title>
-<meta name="description" content="Cardify for the web: play the music on your card in Safari, on iPhone and iPad.">
+<meta name="description" content="Cardify for the web: play the music on your card in the browser, on iPhone, iPad and Android.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-256.png">
 <link rel="icon" type="image/png" href="icon-256.png">
-<link rel="stylesheet" href="style.css?v=0.2.15">
+<link rel="stylesheet" href="style.css?v=0.2.16">
 </head>
 <body>
 
@@ -27,7 +27,7 @@
     <p><b>Open your card.</b> Its songs are copied into this app's storage on this device, so you only pick them once.</p>
     <button id="pickFolder" class="pill primary">Open card folder...</button>
     <button id="pickFiles" class="pill">Open music files...</button>
-    <p class="small">On iPhone and iPad: tap Share in Safari, choose <b>Add to Home Screen</b>, then open Cardify from your home screen and pick your card there. The songs stay in the app on this device and are never uploaded. Music videos, Spotify and the visualizers are desktop only.</p>
+    <p class="small">On iPhone and iPad: tap Share in Safari, choose <b>Add to Home Screen</b>, then open Cardify from your home screen and pick your card there. On Android: in Chrome open the menu and choose <b>Add to home screen</b> or <b>Install app</b>, then open Cardify from the home screen (the Android app has the full player; this web version is for phones without it). The songs stay in the app on this device and are never uploaded. Music videos, Spotify and the visualizers are desktop only.</p>
   </div>
 </div>
 
@@ -75,8 +75,8 @@
 <input id="folderInput" type="file" webkitdirectory multiple hidden>
 <input id="filesInput" type="file" multiple hidden>
 
-<script src="tags.js?v=0.2.15"></script>
-<script src="card.js?v=0.2.15"></script>
-<script src="app.js?v=0.2.15"></script>
+<script src="tags.js?v=0.2.16"></script>
+<script src="card.js?v=0.2.16"></script>
+<script src="app.js?v=0.2.16"></script>
 </body>
 </html>

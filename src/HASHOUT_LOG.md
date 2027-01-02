@@ -1014,3 +1014,24 @@ the home screen app opens without the network; the `?v=` query on the scripts an
 the cache-buster for each release. `web.yml` uploads `web/` to GitHub Pages on a push to
 `release` (Pages must be set to GitHub Actions; it was enabled once for this repository), and
 `release.yml` also zips the folder into `dist/Cardify-web-<version>.zip` for the release.
+
+## web/ · the web version on Android phones too
+
+### manifest.webmanifest, app.js (beforeinstallprompt, openDataSheet), index.html, sw.js; icon-192.png, icon-512.png
+- refers-to: web/ :: manifest.webmanifest icons, beforeinstallprompt, openDataSheet, sw.js SHELL; web/icon-192.png, web/icon-512.png
+- kind: rationale
+- logged: v0.2.16 · 2 January 2027
+
+The web version was written for Safari on iPhone and iPad, and Chrome on Android installs the same
+page: the manifest now has `id`, and icons at 192, 256 and 512 pixels (scaled from
+assets/icon/cardify.png with sips, which is what the Android install prompt asks for; before it
+had only 256, so Chrome would not offer to install it). Chrome fires `beforeinstallprompt` when
+the page can be installed; app.js keeps that event and the gear menu shows **Install Cardify on
+this device**, which calls `prompt()`. Where that event has not fired (iOS Safari, a desktop
+browser, or Chrome before it has decided), the gear menu and the welcome box say how to add the
+page on each phone: Chrome's menu has Add to home screen or Install app, Safari's Share menu has
+Add to Home Screen. On Android Chrome the volume slider shows (it is only hidden on iOS, where the
+page cannot set the media volume), and the audio, picking and `cardify.txt` code runs as it is,
+since it uses no Safari-only API. The native Android APK is still the full player; the web
+version is the same page for phones without it. `icon-192.png` and `icon-512.png` are in the
+service worker's shell list so the home screen icon is there offline.

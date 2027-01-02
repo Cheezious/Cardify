@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.16
+
+### Improved
+- The web version works on Android phones too: in Chrome, open https://cheezious.github.io/Cardify/ and choose Add to home screen or Install app from the menu, or Install Cardify on this device from the gear menu when Chrome offers it. The home screen icon now comes in 192, 256 and 512 pixel sizes, and the welcome screen and gear menu tell Android and iPhone users how to add it. The Android APK in the release is still the full player; the web version is for phones without it.
+
 ## 0.2.15
 
 ### New
