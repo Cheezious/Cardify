@@ -1083,3 +1083,27 @@ picked alone, deletes a Spotify cover from an earlier link under another name, a
 `A::Refresh`, Cmd+R and the Card changed button call `refresh`, which does nothing while a load
 is already running; `take_drops` remembers its message in `pending_status` so "Refreshed: ..."
 cannot replace it.
+
+## src/main.rs · the speed popup deadlocked the first frame
+
+### the bottom bar's speed ComboBox: popup_open read before data_mut
+- refers-to: src/main.rs :: App::update, speed popup
+- kind: rationale
+- logged: v0.2.18 · 2 January 2027
+
+Cardify 0.2.14 to 0.2.17 never showed its window on macOS (or anywhere): macOS reported it as
+"not responding" as soon as it was opened. A sample of the stuck process showed the main thread
+inside the player bar's speed popup, waiting on egui's context lock from `Context::write`. egui
+keeps its whole state in one parking_lot `RwLock`, and `ctx.data_mut` takes it exclusively for
+the length of its closure. The line that remembered whether the popup was open did
+`ui.ctx().data_mut(|d| d.insert_temp(speed_popup, ui.memory(|m| m.is_popup_open(speed_popup))))`:
+the argument `ui.memory(...)` is evaluated inside the closure, so the same thread asked for a
+read lock while holding the write lock, which parking_lot's `RwLock` does not allow. The popup
+state is now read into `popup_open` before `data_mut` is called. The rule for the rest of the
+code: inside a `data_mut`, `memory_mut`, `fonts` or `input` closure, do not call back into the
+context; work the value out first.
+
+The first frame is drawn while the window is still hidden (eframe shows it only after
+`post_rendering`), so a hang on the first frame looks like an app that never opens rather than
+one that freezes after showing. 0.2.17 moved the card reading off the window's thread, which is
+kept, but the deadlock was what made the app say "not responding".

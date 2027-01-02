@@ -4816,7 +4816,8 @@ impl eframe::App for App {
                                 }
                             }
                         }).response.on_hover_text("Pick a speed from the list, or drag the slider for any other");
-                        ui.ctx().data_mut(|d| d.insert_temp(speed_popup, ui.memory(|m| m.is_popup_open(speed_popup))));
+                        let popup_open = ui.memory(|m| m.is_popup_open(speed_popup));
+                        ui.ctx().data_mut(|d| d.insert_temp(speed_popup, popup_open));
                         let (icon, tip) = if self.mini { (Icon::Expand, "Back to the full window") } else { (Icon::Shrink, "Mini player: just this bar, on top of other windows") };
                         if ui::icon_button(ui, icon, 32.0, self.mini).on_hover_text(tip).clicked() { mini_toggle = true; }
                         self.right_w = ui.cursor().left() - x0;

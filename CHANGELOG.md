@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.18
+
+### Fixed
+- On macOS the window never appeared and macOS said Cardify was not responding. Since 0.2.14 the player bar's speed popup read the popup state inside the same egui context lock it was about to take, and egui's lock cannot be taken twice on one thread, so the first frame waited forever before the window was shown. The popup's state is now read before the lock is taken, and the window opens at once again. The background card reading added in 0.2.17 stays.
+
 ## 0.2.17
 
 ### Fixed
